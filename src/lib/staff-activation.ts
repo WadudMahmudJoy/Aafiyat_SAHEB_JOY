@@ -1,4 +1,5 @@
 import "server-only";
+import { limitStaff, RateLimitError } from "./auth-rate-limit";
 import { isAPIError } from "better-auth/api";
 import type { Prisma } from "@/generated/prisma/client";
 import { auth } from "./auth";
@@ -72,6 +73,7 @@ export async function staffActivation(headers: Headers, input: Operation): Promi
   try {
     if (headers.get("origin") !== auth.options.baseURL || headers.get("sec-fetch-site") === "cross-site") return { result: denied };
     const actor = await auth.api.getSession({ headers, query: { disableCookieCache: true, disableRefresh: true } });
+    await limitStaff(headers, input.operation, input.operation === "status" ? undefined : actor?.user.id);
     if (!actor || actor.session.userId !== actor.user.id) return { result: signIn };
     const userId = actor.user.id;
 
@@ -175,7 +177,8 @@ export async function staffActivation(headers: Headers, input: Operation): Promi
       });
       return { result: completed, clearCookies: true };
     }, invitationTransactionOptions);
-  } catch {
+  } catch (error) {
+    if (error instanceof RateLimitError) throw error;
     return { result: { ok: false, message: "Onboarding could not continue. Check your password or try again. If the invitation is unavailable, contact the inviting administrator." } };
   }
 }

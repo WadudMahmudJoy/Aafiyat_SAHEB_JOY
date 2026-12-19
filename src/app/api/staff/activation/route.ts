@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { limitResponse, RateLimitError } from "@/lib/auth-rate-limit";
 import { staffActivation } from "@/lib/staff-activation";
 import { ONBOARDING_COOKIE } from "@/lib/staff-onboarding";
 
@@ -69,7 +70,8 @@ export async function POST(request: NextRequest) {
       });
     }
     return response;
-  } catch {
+  } catch (error) {
+    if (error instanceof RateLimitError) return limitResponse(error, headers);
     return rejected();
   }
 }

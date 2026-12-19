@@ -1,4 +1,5 @@
 import "server-only";
+import { limitAccount } from "./auth-rate-limit";
 import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx, isAPIError } from "better-auth/api";
 import { prisma } from "@/lib/prisma";
@@ -21,6 +22,7 @@ export function sessionMfaProof(): BetterAuthPlugin {
           if (!identifier || !/^2fa-[A-Za-z0-9_-]+$/.test(identifier)) return;
           const challenge = await ctx.context.internalAdapter.findVerificationValue(identifier);
           if (!challenge || challenge.expiresAt <= startedAt) return;
+          await limitAccount("totp", challenge.value);
           const user = await prisma.user.findUnique({ where: { id: challenge.value }, select: { twoFactorEnabled: true } });
           const factor = await prisma.twoFactor.findFirst({ where: { userId: challenge.value, verified: true }, select: { id: true } });
           if (user?.twoFactorEnabled !== true || !factor) return;

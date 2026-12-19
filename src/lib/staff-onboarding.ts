@@ -1,4 +1,5 @@
 import "server-only";
+import { limitStaff, RateLimitError } from "./auth-rate-limit";
 import { randomBytes,randomUUID,timingSafeEqual } from "node:crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import type { BetterAuthOptions } from "better-auth";
@@ -24,7 +25,8 @@ const budgets={start:30,request_code:30,verify:120,provision:20} as const;
 async function budget(operation:keyof typeof budgets){return prisma.$transaction(async tx=>{
   await tx.$executeRaw`SET LOCAL lock_timeout='2s'`;await tx.$executeRaw`SELECT pg_advisory_xact_lock(88011,1)`;
   const now=await invitationNow(tx),row=await tx.staffOnboardingLimit.findUnique({where:{scope:operation}});
-  if(row&&now.getTime()-row.windowStart.getTime()<60000&&row.attempts>=budgets[operation])return false;
+  if(row&&now.getTime()-row.windowStart.getTime()<60000&&row.attempts>=budgets[operation])
+    throw new RateLimitError(Math.ceil((row.windowStart.getTime()+60000-now.getTime())/1000));
   await tx.staffOnboardingLimit.upsert({where:{scope:operation},create:{scope:operation,windowStart:now,attempts:1},update:!row||now.getTime()-row.windowStart.getTime()>=60000?{windowStart:now,attempts:1}:{attempts:{increment:1}}});return true;
 },invitationTransactionOptions);}
 async function audit(tx:Prisma.TransactionClient,actor:string,action:string,id:string,state:string){await tx.auditLog.create({data:{actorId:actor,action,entityId:id,summary:{kind:"recipient",state}}});}
@@ -128,10 +130,13 @@ export async function runOnboarding(headers:Headers,raw:string|undefined,input:u
     if(typeof op!=="string"||!Object.hasOwn(budgets,op))return {result:denied()};
     const allowed=op==="start"?["operation","invitationId","secret"]:op==="verify"?["operation","code"]:op==="provision"?["operation","password","confirmation"]:["operation"];
     if(Object.keys(values).length!==allowed.length||allowed.some(k=>typeof values[k]!=="string")||Object.keys(values).some(k=>!allowed.includes(k)))return {result:denied()};
-    if(!await budget(op as keyof typeof budgets))return {result:{ok:false,message:"Too many requests. Try again later."}};
+    const identity = op === "start" ? String(values.invitationId).toLowerCase() :
+      raw && validAttemptCookie(raw) ? raw.split(".")[0] : undefined;
+    await limitStaff(headers, op, identity);
+    await budget(op as keyof typeof budgets);
     if(op==="start")return await begin(raw,values.invitationId as string,values.secret as string);
     const result=op==="request_code"?await requestCode(raw):op==="verify"?await verifyCode(raw,values.code as string):await provision(raw,values.password as string,values.confirmation as string);return {result};
-  }catch{return {result:denied()};}
+  }catch(error){if(error instanceof RateLimitError)throw error;return {result:denied()};}
 }
 export async function onboardingStatus(raw:string|undefined):Promise<OnboardingResult>{
   try{if(!raw||!validAttemptCookie(raw))return denied();const row=await prisma.adminOnboarding.findUnique({where:{id:raw.split(".")[0]},include:{invitation:true}});const now=new Date();return row&&equal(row.capabilityHash,attemptVerifier(raw))&&row.expiresAt>now&&eligible(row.invitation,now)&&["verifying","mailbox_verified","provisioned"].includes(row.state)?progress(row.state):denied();}catch{return denied();}

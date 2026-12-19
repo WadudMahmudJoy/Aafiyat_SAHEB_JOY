@@ -1,4 +1,5 @@
 import "server-only";
+import { authIpOptions, authRateLimit, limitAccount } from "./auth-rate-limit";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
@@ -49,7 +50,7 @@ export const auth = betterAuth({
   secret,
   trustedOrigins: [baseUrl.origin],
   logger: { disabled: true }, // Never emit raw auth/adapter exceptions or request data.
-  rateLimit: { enabled: true },
+  rateLimit: authRateLimit,
   database: prismaAdapter(authPrisma, { provider: "postgresql" }),
   emailAndPassword: {
     enabled: true,
@@ -57,6 +58,7 @@ export const auth = betterAuth({
     minPasswordLength: 12,
   },
   advanced: {
+    ipAddress: authIpOptions,
     useSecureCookies: baseUrl.protocol === "https:",
     disableOriginCheck: false,
     disableCSRFCheck: false,
@@ -83,6 +85,7 @@ export const auth = betterAuth({
             session?.user.id === staffScope.userId && session.session.id === staffScope.sessionId;
           if (!controlledEnrollment) throw new APIError("FORBIDDEN", { message: "Enrollment access denied." });
         } else if (session) {
+          await limitAccount("totp", session.user.id);
           // The public TOTP route handles login challenges. An inactive invited
           // staff member must verify a pending factor in the activation transaction.
           const member = await prisma.adminUser.findUnique({
@@ -101,9 +104,13 @@ export const auth = betterAuth({
         controlledEnrollment = url.hostname === "127.0.0.1" && url.port === "55432" && url.pathname === "/aafiyat_dev" &&
           session?.user.id === localScope.userId && session.session.id === localScope.sessionId &&
           member?.role.name === "OWNER" && member.active === false && member.disabledAt === null;
+        if (controlledEnrollment) await limitAccount("owner-setup", localScope.userId);
       }
       if (!allowedPaths.has(ctx.path ?? "") && !controlledEnrollment) {
         throw new APIError("NOT_FOUND", { code: "AUTH_PATH_DISABLED", message: "Not Found" });
+      }
+      if (ctx.path === "/sign-in/email" && typeof ctx.body?.email === "string") {
+        await limitAccount("password", ctx.body.email.trim().toLowerCase());
       }
       const trustCookieName = ctx.context.createAuthCookie("trust_device").name;
       const trustCookie = ctx.getCookie(trustCookieName);

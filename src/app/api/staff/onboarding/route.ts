@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ONBOARDING_COOKIE,runOnboarding,onboardingStatus } from "@/lib/staff-onboarding";
 import { auth } from "@/lib/auth";
+import { limitResponse, limitStaff, RateLimitError } from "@/lib/auth-rate-limit";
 import type { NextRequest } from "next/server";
 export const runtime="nodejs";
 export const dynamic="force-dynamic";
@@ -17,9 +18,15 @@ export async function POST(request:NextRequest){
     const response=NextResponse.json(envelope.result,{headers});
     if(envelope.capability)response.cookies.set(ONBOARDING_COOKIE,envelope.capability,{httpOnly:true,secure:new URL(base).protocol==="https:",sameSite:"strict",path:"/api/staff/onboarding",maxAge:1800});
     return response;
-  }catch{return failure();}
+  }catch(error){if(error instanceof RateLimitError)return limitResponse(error,headers);return failure();}
 }
 export async function GET(request:NextRequest){
   if(request.headers.get("x-staff-onboarding")!=="1"||request.headers.get("sec-fetch-site")==="cross-site")return failure();
-  return NextResponse.json(await onboardingStatus(request.cookies.get(ONBOARDING_COOKIE)?.value),{headers});
+  try {
+    await limitStaff(request.headers,"status");
+    return NextResponse.json(await onboardingStatus(request.cookies.get(ONBOARDING_COOKIE)?.value),{headers});
+  } catch(error) {
+    if(error instanceof RateLimitError)return limitResponse(error,headers);
+    return failure();
+  }
 }

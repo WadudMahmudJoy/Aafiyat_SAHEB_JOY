@@ -95,6 +95,9 @@ async function verify(){
   await check("unsupported native sign-in addresses cannot issue invitations or provision legacy identities",async()=>{
     const destination="legacy!"+randomUUID()+"@example.invalid",form=new FormData();for(const[k,v]of Object.entries({operation:"create",email:destination,role:"PRODUCT_MANAGER"}))form.set(k,v);assert(!(await changeInvitation(headers(ownerJar),form)).ok);assert.equal(await prisma.adminInvitation.count({where:{email:destination}}),0);const legacy=await historical("delivered",false,destination);assert(!(await start(legacy)).body.ok);assert.equal(await prisma.user.count({where:{email:destination}}),0);
   });
+  // Independent scenarios share one loopback IP. Pace the fixture between
+  // groups, leaving all concurrency, durable budgets and negative checks intact.
+  if (process.env.AUTH_RATE_REDIS_URL) await delay(10_100);
   await check("concurrent redemption has one active attempt; possession cannot steal another attempt",async()=>{
     const inv=await invitation(),r=await Promise.all([start(inv),start(inv)]);assert.equal(r.filter(x=>x.body.ok).length,1);assert.equal(await prisma.adminOnboarding.count({where:{invitationId:inv.id,state:"verifying"}}),1);const winner=r.find(x=>x.body.ok)!;assert(!(await api(new Map(),{operation:"request_code"})).body.ok);assert((await api(winner.jar,{operation:"request_code"})).body.ok);
   });
@@ -114,6 +117,7 @@ async function verify(){
     const inv=await invitation(),r=await verified(inv),p=password();const results=await Promise.all([api(r.jar,{operation:"provision",password:p,confirmation:p}),api(new Map(r.jar),{operation:"provision",password:p,confirmation:p})]);assert(results.every(x=>x.body.ok));assert.equal(await prisma.user.count({where:{email:inv.email}}),1);assert.equal(await prisma.adminUser.count({where:{user:{email:inv.email}}}),1);assert.equal(await prisma.auditLog.count({where:{action:"onboarding.provision",actor:{user:{email:inv.email}}}}),1);
     const blocked=await invitation();await prisma.user.create({data:{id:randomUUID(),email:blocked.email,name:"TEST conflicting identity"}});assert(!(await start(blocked)).body.ok);
   });
+  if (process.env.AUTH_RATE_REDIS_URL) await delay(10_100);
   await check("wrong-code budget is durable and prevents simultaneous code reuse",async()=>{
     const inv=await invitation(),r=await start(inv);assert((await api(r.jar,{operation:"request_code"})).body.ok);const code=latestCode(inv.email),wrong=code.code==="00000000"?"11111111":"00000000";for(let i=0;i<5;i++)assert(!(await api(r.jar,{operation:"verify",code:wrong})).body.ok);assert(!(await api(r.jar,{operation:"verify",code:code.code})).body.ok);const c=await prisma.adminMailboxChallenge.findUniqueOrThrow({where:{id:code.id}});assert.equal(c.attempts,5);assert(c.invalidatedAt);
     const other=await invitation(),v=await start(other);assert((await api(v.jar,{operation:"request_code"})).body.ok);const good=latestCode(other.email);const replies=await Promise.all([api(v.jar,{operation:"verify",code:good.code}),api(new Map(v.jar),{operation:"verify",code:good.code})]);assert.equal(replies.filter(x=>x.body.ok).length,1);
@@ -133,6 +137,7 @@ async function verify(){
     await prisma.adminOnboarding.update({where:{id},data:{state:"mailbox_verified",mailboxVerifiedAt:proof,verifiedChallengeId:consumedId,version:{increment:1}}});const p=password();const denied=await api(jar,{operation:"provision",password:p,confirmation:p});assert(!denied.body.ok);assert(denied.body.message.includes("expired"));assert.equal(await prisma.user.count({where:{email:inv.email}}),0);
     assert((await api(jar,{operation:"request_code"})).body.ok);assert.equal((await status(jar)).stage,"verifying");assert((await api(jar,{operation:"verify",code:latestCode(inv.email).code})).body.ok);assert((await api(jar,{operation:"provision",password:p,confirmation:p})).body.ok);
   });
+  if (process.env.AUTH_RATE_REDIS_URL) await delay(10_100);
   await check("mailbox audit failure rolls back challenge consumption and permits one valid retry",async()=>{
     const inv=await invitation(),r=await start(inv);assert((await api(r.jar,{operation:"request_code"})).body.ok);const code=latestCode(inv.email);
     await admin.query("CREATE FUNCTION test_mailbox_audit_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.action='onboarding.verify' THEN RAISE EXCEPTION 'TEST mailbox audit failure'; END IF; RETURN NEW; END $$;CREATE TRIGGER test_mailbox_audit_fail BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION test_mailbox_audit_fail()");
@@ -465,6 +470,8 @@ async function browserFixture(){
   const success=await invitation("ORDER_MANAGER"),revoked=await invitation(),bad=await invitation();await close(revoked);
   const activation = process.env.STAFF_ACTIVATION_VERIFY==="1";
   const expired = activation ? await historical("delivered",true) : undefined;
+  // The browser shares the service fixtures' password and TOTP IP budgets.
+  if (process.env.AUTH_RATE_REDIS_URL) await delay(10_100);
   const server=createServer();await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));const address=server.address();assert(address&&typeof address==="object");const port=address.port;await new Promise<void>(r=>server.close(()=>r()));const base=`http://127.0.0.1:${port}`,generated=readFileSync("next-env.d.ts"),config=readFileSync("tsconfig.json");
   const child=spawn(process.execPath,[resolve("scripts/inventory-test-server.mjs"),String(port)],{env:{...process.env,AAFIYAT_INVENTORY_TEST_RUN:run,BETTER_AUTH_URL:base,NODE_ENV:"development",NEXT_TELEMETRY_DISABLED:"1"},windowsHide:true,stdio:"ignore"});
   const ready=process.env.INVENTORY_TEST_RESULTS+".browser-ready.json",finished=process.env.INVENTORY_TEST_RESULTS+".browser-finished.json";
