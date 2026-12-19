@@ -455,6 +455,8 @@ model AuditLog {
  actor AdminUser @relation(fields:[actorId],references:[id],onDelete:Restrict,onUpdate:Restrict)
  @@index([entityId,createdAt(sort:Desc),id])
  @@index([action,createdAt(sort: Desc),id(sort: Desc)])
+ @@index([createdAt(sort: Desc),id(sort: Desc)])
+ @@index([actorId,createdAt(sort: Desc),id(sort: Desc)])
  @@map("audit_logs")
 }
 

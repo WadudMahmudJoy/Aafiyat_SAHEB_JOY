@@ -20,7 +20,8 @@ export async function verifyG3Schema(admin:Client) {
     assert(!url.search && !url.hash);
   }
   const migrations=readdirSync("prisma/migrations").filter(n=>/^\d/.test(n)).sort();
-  assert.equal(migrations.length,13);
+  assert.equal(migrations.length,14);
+  assert.equal(migrations.at(-1),"20261219000000_audit_history_indexes");
   const ledger=await admin.query(`SELECT migration_name,checksum,finished_at IS NOT NULL AND rolled_back_at IS NULL AS ok
     FROM _prisma_migrations ORDER BY migration_name`);
   assert.deepEqual(ledger.rows,migrations.map(migration_name=>({

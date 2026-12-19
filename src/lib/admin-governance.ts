@@ -2,7 +2,8 @@ import "server-only";
 import { prisma } from "./prisma";
 import { auth } from "./auth";
 import { requireAdminPermission } from "./admin-authorization";
-import { getAdminDashboard } from "./admin-dashboard";
+import { Prisma } from "@/generated/prisma/client";
+import { getAdminDashboard, getAuthorizedDashboard } from "./admin-dashboard";
 import { ADMIN_PERMISSIONS,hasAdminPermission } from "./admin-permissions";
 import { strictBusinessFields,plainText } from "./business-rules";
 import { identifier } from "./media-validation";
@@ -13,7 +14,7 @@ class Conflict extends Error{}
 class Policy extends Error{}
 function version(raw:string){if(!/^[1-9]\d{0,18}$/.test(raw)||BigInt(raw)>BigInt("9223372036854775806"))throw new Policy();return BigInt(raw);}
 export async function readStaff(headers:Headers,query:{q?:string;cursor?:string}){
- const viewer=await requireAdminPermission("admins:manage",headers);const dashboard=await getAdminDashboard(headers,"admins:manage");const q=plainText(query.q??"",100),cursor=query.cursor?identifier(query.cursor):undefined;
+ const {principal:viewer,dashboard}=await getAuthorizedDashboard(headers,"admins:manage");const q=plainText(query.q??"",100),cursor=query.cursor?identifier(query.cursor):undefined;
  const rows=await prisma.adminUser.findMany({where:{...(cursor?{id:{gt:cursor}}:{}),...(q?{user:{OR:[{name:{contains:q,mode:"insensitive"}},{email:{contains:q,mode:"insensitive"}}]}}:{})},orderBy:{id:"asc"},take:21,select:{id:true,active:true,disabledAt:true,governanceVersion:true,createdAt:true,updatedAt:true,role:{select:{name:true}},user:{select:{name:true,email:true,twoFactorEnabled:true,twofactors:{select:{verified:true}}}}}});
  return {dashboard,viewerId:viewer.adminUserId,permissions,rows:rows.slice(0,20).map(r=>({id:r.id,name:r.user.name,email:r.user.email,role:r.role.name,active:r.active&&r.disabledAt===null,mfa:r.user.twoFactorEnabled===true&&r.user.twofactors.length===1&&r.user.twofactors[0].verified===true,version:r.governanceVersion.toString(),createdAt:r.createdAt.toISOString(),updatedAt:r.updatedAt.toISOString()})),nextCursor:rows.length>20?rows[19].id:null,q};
 }
@@ -48,7 +49,13 @@ export async function readAudit(headers:Headers,query:{action?:string;actor?:str
  const dashboard=await getAdminDashboard(headers,"audit:read"),action=query.action??"",actor=query.actor?identifier(query.actor):null,entity=plainText(query.entity??"",40);
  if(action&&!AUDIT_ACTIONS.includes(action as typeof AUDIT_ACTIONS[number]))throw new Policy();
  let at:string|null=null,id:string|null=null;if(query.cursor){if(query.cursor.length>240)throw new Policy();const cursor=JSON.parse(Buffer.from(query.cursor,"base64url").toString("utf8"));if(!Array.isArray(cursor)||cursor.length!==2)throw new Policy();at=instant(cursor[0]);id=identifier(cursor[1]);}
- const rows=await prisma.$queryRaw<{id:string;actor_id:string;actor_name:string;action:string;entity_id:string;at:string;summary:unknown}[]>`SELECT a.id,a.actor_id,u.name AS actor_name,a.action,a.entity_id,to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at,a.summary FROM audit_logs a JOIN admin_users m ON m.id=a.actor_id JOIN auth_users u ON u.id=m.user_id WHERE (${action}='' OR a.action=${action}) AND (${actor}::uuid IS NULL OR a.actor_id=${actor}::uuid) AND (${entity}='' OR a.entity_id=${entity}) AND (${at}::timestamptz IS NULL OR (a.created_at,a.id)<(${at}::timestamptz,${id}::uuid)) ORDER BY a.created_at DESC,a.id DESC LIMIT 21`;
+ const filters = [];
+ if (action) filters.push(Prisma.sql`a.action=${action}`);
+ if (actor) filters.push(Prisma.sql`a.actor_id=${actor}::uuid`);
+ if (entity) filters.push(Prisma.sql`a.entity_id=${entity}`);
+ if (at) filters.push(Prisma.sql`(a.created_at,a.id)<(${at}::timestamptz,${id}::uuid)`);
+ const where = filters.length ? Prisma.sql`WHERE ${Prisma.join(filters, " AND ")}` : Prisma.empty;
+ const rows=await prisma.$queryRaw<{id:string;actor_id:string;actor_name:string;action:string;entity_id:string;at:string;summary:unknown}[]>`SELECT a.id,a.actor_id,u.name AS actor_name,a.action,a.entity_id,to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at,a.summary FROM audit_logs a JOIN admin_users m ON m.id=a.actor_id JOIN auth_users u ON u.id=m.user_id ${where} ORDER BY a.created_at DESC,a.id DESC LIMIT 21`;
  // Do not render arbitrary historic JSON payloads: only known safe scalar categories.
  const safe=["version","noticeVersion","changed","kind","state","active","retainedTombstone","fromRole","toRole","revokedSessions","attempts"];
  const output=rows.slice(0,20).map(r=>({...r,summary:Object.fromEntries(Object.entries(r.summary as Record<string,unknown>).filter(([k,v])=>safe.includes(k)&&(typeof v==="boolean"||typeof v==="number"||typeof v==="string"&&/^[A-Za-z0-9_.-]{1,40}$/.test(v)||k==="changed"&&Array.isArray(v)&&v.every(x=>["shipping","lowStock","consent"].includes(x)))))}));

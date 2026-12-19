@@ -35,6 +35,10 @@ export function dashboardAreas(role: string) {
 
 // Uncached, request-bound authorization precedes every private identity lookup.
 export async function getAdminDashboard(requestHeaders: Headers, permission?: AdminPermission) {
+  return (await getAuthorizedDashboard(requestHeaders, permission)).dashboard;
+}
+
+export async function getAuthorizedDashboard(requestHeaders: Headers, permission?: AdminPermission) {
   const principal = permission ? await requireAdminPermission(permission, requestHeaders) : await requireAdminEntry(requestHeaders);
   const user = await prisma.user.findUniqueOrThrow({ where: { id: principal.userId }, select: { name: true, email: true } });
   let newOrders: string | null | undefined;
@@ -42,8 +46,9 @@ export async function getAdminDashboard(requestHeaders: Headers, permission?: Ad
     try { const [row] = await prisma.$queryRaw<{ count: string }[]>`SELECT count(*)::text AS count FROM orders WHERE accepted_at IS NOT NULL AND acknowledged_at IS NULL AND cancelled_at IS NULL AND fulfillment_status<>'cancelled'`; newOrders = row.count; }
     catch { newOrders = null; } // Unapplied foundation/unavailable DB never implies zero.
   }
-  return { ...(newOrders === undefined ? {} : { newOrders }), identity: user, role: principal.role, roleLabel: principal.role.replaceAll("_", " ").toLowerCase(),
+  const dashboard = { ...(newOrders === undefined ? {} : { newOrders }), identity: user, role: principal.role, roleLabel: principal.role.replaceAll("_", " ").toLowerCase(),
     areas: dashboardAreas(principal.role) };
+  return { principal, dashboard };
 }
 
 export type AdminDashboardData = Awaited<ReturnType<typeof getAdminDashboard>>;

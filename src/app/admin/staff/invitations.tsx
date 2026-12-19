@@ -1,10 +1,9 @@
-import { readInvitations } from "@/lib/admin-invitations";
+import type { readInvitations } from "@/lib/admin-invitations";
 import { InvitationCloseForm, InvitationForm } from "./invitation-form";
 import styles from "../inventory/inventory.module.css";
 
 const deliveryLabels: Record<string,string> = { unconfigured: "Delivery not configured", queued: "Pending delivery", sending: "Delivery attempt in progress", failed: "Delivery failed; retries bounded to five attempts", delivered: "Provider accepted (not proof of recipient opening)", cancelled: "Further delivery attempts cancelled" };
-export default async function Invitations({ headers,cursor,destination }: { headers: Headers; cursor?: string; destination?: string }) {
-  const data = await readInvitations(headers,cursor,destination);
+export default function Invitations({ data }: { data: Awaited<ReturnType<typeof readInvitations>> }) {
   return <section aria-labelledby="invitations-heading">
     <h2 id="invitations-heading">Staff invitations</h2>
     <p>Prepare an invitation for a future non-Owner administrator. Account creation, acceptance and TOTP enrollment are not available yet. No invitation secret is displayed here.</p>

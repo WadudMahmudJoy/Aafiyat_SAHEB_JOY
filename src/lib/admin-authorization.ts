@@ -31,8 +31,20 @@ const MAX_MFA_PROOF_AGE_MS = 12 * 60 * 60 * 1000;
 
 // Call on the server with the current request's headers; never accept a role,
 // membership, or session object supplied by a caller. Do not cache this result.
-export async function requireAdminPermission(
+export function requireAdminPermission(
   permission: AdminPermission,
+  requestHeaders: Headers,
+  database: Pick<Prisma.TransactionClient, "adminUser" | "session"> = prisma,
+) {
+  return authorize([permission], requestHeaders, database);
+}
+
+export function requireAdminEntry(headers: Headers) {
+  return authorize(["catalog:read", "orders:read"], headers);
+}
+
+async function authorize(
+  permissions: AdminPermission[],
   requestHeaders: Headers,
   database: Pick<Prisma.TransactionClient, "adminUser" | "session"> = prisma,
 ): Promise<AdminPrincipal> {
@@ -74,7 +86,7 @@ export async function requireAdminPermission(
   if (!admin.active || admin.disabledAt !== null) {
     throw new AdminAuthorizationError("ADMIN_DISABLED");
   }
-  if (!hasAdminPermission(admin.role.name, permission)) {
+  if (!permissions.some(permission => hasAdminPermission(admin.role.name, permission))) {
     throw new AdminAuthorizationError("PERMISSION_DENIED");
   }
   let current;

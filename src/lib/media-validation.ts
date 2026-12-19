@@ -11,8 +11,49 @@ export const digest=(bytes:Buffer|string)=>createHash("sha256").update(bytes).di
 export function objectKey(productId:string,assetId:string){return `products/${identifier(productId)}/${identifier(assetId)}.webp`;}
 export function contentObjectKey(entryId:string,assetId:string){return `content/${identifier(entryId)}/${identifier(assetId)}.webp`;}
 export function validObjectKey(key:string){if(!/^(products|content)\/[0-9a-f-]{36}\/[0-9a-f-]{36}\.webp$/.test(key))reject();const [scope,p,a]=key.split("/");return key===(scope==="products"?objectKey(p,a.slice(0,-5)):contentObjectKey(p,a.slice(0,-5)));}
+// Bound native processing and the number of waiting requests per process.
+let active = 0;
+const waiting: Array<() => void> = [];
+async function processImage<T>(work: () => Promise<T>) {
+  if (active < 2) active++;
+  else {
+    if (waiting.length >= 24) reject("IMAGE", "Image processing busy. Try again.");
+    await new Promise<void>(resolve => waiting.push(resolve));
+  }
+  try { return await work(); }
+  finally {
+    const next = waiting.shift();
+    if (next) next();
+    else active--;
+  }
+}
+
+// Only verified originals reach this function. Every request still rechecks
+// authorization, association, size and the stored digest before using a cover.
+const covers = new Map<string, Uint8Array<ArrayBuffer>>();
+export async function productCover(bytes: Uint8Array, hash: string, signal: AbortSignal) {
+  return processImage(async () => {
+    signal.throwIfAborted();
+    const cached = covers.get(hash);
+    if (cached) return cached;
+    const small = await sharp(bytes, { limitInputPixels: 40_000_000, failOn: "warning" })
+      .resize(240, 240, { fit: "inside", withoutEnlargement: true }).webp({ quality: 85 }).toBuffer();
+    signal.throwIfAborted();
+    const cover = new Uint8Array(small);
+    if (cover.length <= 65536) {
+      if (covers.size >= 32) covers.delete(covers.keys().next().value!);
+      covers.set(hash, cover);
+    }
+    return cover;
+  });
+}
+
 export async function decodeImage(file:unknown){
  if(!(file instanceof File)||file.size<12||file.size>8*1024*1024)reject("IMAGE","Choose a PNG, JPEG or WebP image up to 8 MiB.");
+ return processImage(() => encodeImage(file));
+}
+
+async function encodeImage(file: File){
  const raw=Buffer.from(await file.arrayBuffer());let mime="";
  if(raw.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))mime="image/png";
  else if(raw[0]===255&&raw[1]===216&&raw[2]===255)mime="image/jpeg";

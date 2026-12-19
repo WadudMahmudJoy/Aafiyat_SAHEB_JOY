@@ -78,7 +78,7 @@ export async function uploadCms(headers:Headers,form:FormData){
   const count=await tx.$executeRaw`UPDATE content_assets SET attempt_id=${attempt}::uuid,attempt_until=clock_timestamp()+interval '60 seconds' WHERE id=${saved.id}::uuid AND state='pending' AND created_at>clock_timestamp()-interval '24 hours' AND (attempt_id IS NULL OR attempt_until<clock_timestamp())`;if(count!==1)throw new Conflict();return saved;
  });
  if(asset.readyAt)return {ok:true,message:"Previously recorded image receipt. Reload current content."};
- try{await storeVerified(asset.objectKey,image.bytes);}catch(e){await prisma.$executeRaw`UPDATE content_assets SET attempt_id=NULL,attempt_until=NULL WHERE id=${asset.id}::uuid AND state='pending' AND attempt_id=${attempt}::uuid`;throw e;}
+ try{await storeVerified(asset.objectKey,image.bytes,image.storedHash);}catch(e){await prisma.$executeRaw`UPDATE content_assets SET attempt_id=NULL,attempt_until=NULL WHERE id=${asset.id}::uuid AND state='pending' AND attempt_id=${attempt}::uuid`;throw e;}
  const again=await writer(headers);if(again.adminUserId!==actor.adminUserId)throw new Error();
  await transaction(async tx=>{
   const [entry]=await tx.$queryRaw<{version:bigint;cover_id:string|null}[]>`SELECT version,cover_id FROM content_entries WHERE id=${entryId}::uuid FOR UPDATE`;
@@ -120,10 +120,10 @@ export async function publicCms(kind:CmsKind,slug?:string){
 }
 export async function cmsImage(request:Request,id:string,privatePreview:boolean){try{
  if(privatePreview)await requireAdminPermission("content:manage",request.headers);
- const row=await prisma.contentAsset.findUnique({where:{id:identifier(id)},select:{objectKey:true,storedHash:true,state:true,covers:{select:{state:true,visible:true}}}});
+ const row=await prisma.contentAsset.findUnique({where:{id:identifier(id)},select:{objectKey:true,storedHash:true,byteSize:true,state:true,covers:{select:{state:true,visible:true}}}});
  if(!row||row.state!=="ready"||!row.covers.length||!privatePreview&&!row.covers.some(x=>x.state==="published"&&x.visible))throw new Error();
- const bytes=await readObject(row.objectKey);if(digest(bytes)!==row.storedHash)throw new Error();
- return new Response(new Uint8Array(bytes),{headers:{"Content-Type":"image/webp","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox"}});
+ const bytes=await readObject(row.objectKey,row.storedHash,row.byteSize,request.signal);
+ return new Response(bytes,{headers:{"Content-Type":"image/webp","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'; sandbox"}});
  }catch{return new Response("Image unavailable",{status:404,headers:{"Cache-Control":"no-store"}});}}
 export async function removeCmsImage(headers:Headers,form:FormData){try{
  const actor=await writer(headers),v=strictFields(form,["entryId","version"]),id=identifier(v.entryId);if(typeof v.version!=="string"||!/^[1-9]\d{0,15}$/.test(v.version))throw new BusinessInputError();

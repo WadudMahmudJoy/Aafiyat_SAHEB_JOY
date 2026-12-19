@@ -11,5 +11,5 @@ export default function ProductCover({ image }: { image?: { url: string; altText
   if (!image || failed) return <p role="status">Product image unavailable.</p>;
   // The private endpoint checks the current session; it never exposes storage keys.
   // eslint-disable-next-line @next/next/no-img-element
-  return <><img ref={ref} src={image.url} alt={image.altText} width={120} height={120} onError={() => setFailed(true)} /><noscript><p>Product image: {image.altText}. If the image is unavailable, contact a catalogue administrator.</p></noscript></>;
+  return <><img ref={ref} src={image.url + "?size=cover"} alt={image.altText} width={120} height={120} onError={() => setFailed(true)} /><noscript><p>Product image: {image.altText}. If the image is unavailable, contact a catalogue administrator.</p></noscript></>;
 }

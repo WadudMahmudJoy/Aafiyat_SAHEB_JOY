@@ -4,7 +4,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "./prisma";
 import { auth } from "./auth";
 import { requireAdminPermission } from "./admin-authorization";
-import { STAFF_ROLES } from "./admin-governance";
+import { STAFF_ROLES, readStaff } from "./admin-governance";
 import { strictBusinessFields } from "./business-rules";
 import { identifier } from "./media-validation";
 import { normalizeInvitationEmail, createInvitationSecret, invitationVerifier, sealInvitationSecret, credentialEmailAccepted } from "./invitation-secrets";
@@ -103,6 +103,20 @@ export async function changeInvitation(headers: Headers, form: FormData): Promis
 export async function readInvitations(headers: Headers, cursor?: string, destination?: string) {
   const actor = await requireAdminPermission("admins:manage", headers);
   if (actor.role !== "OWNER") throw new InvitationPolicyError();
+  return invitationPage(cursor, destination);
+}
+
+// One request, one admins:manage decision. No caller-supplied principal.
+export async function readStaffPage(headers: Headers, query: {
+  q?: string; cursor?: string; invitations?: string; invitationEmail?: string;
+}) {
+  const staff = await readStaff(headers, query);
+  if (staff.dashboard.role !== "OWNER") throw new InvitationPolicyError();
+  const invitations = await invitationPage(query.invitations, query.invitationEmail);
+  return { ...staff, invitations };
+}
+
+async function invitationPage(cursor?: string, destination?: string) {
   const email = destination?.trim() ? normalizeInvitationEmail(destination) : "";
   const rows = await prisma.adminInvitation.findMany({ where: { ...(cursor ? { id: { gt: identifier(cursor) } } : {}), ...(email ? { email } : {}) }, orderBy: { id: "asc" }, take: 21,
     select: { id: true, email: true, role: true, state: true, deliveryState: true, expiresAt: true, createdAt: true, version: true, attempts: true } });

@@ -1,3 +1,4 @@
+import { verifyG3Schema } from "./verify-g3-schema";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -34,7 +35,7 @@ async function fixture(){const id=randomUUID(),variantId=randomUUID();await admi
 async function upload(id:string,key=randomUUID(),version?:string){return mutateCatalog(headers,form("upload",{productId:id,version:version??await rev(id),idempotencyKey:key,altText:"TEST garment image",file:new File([new Uint8Array(png)],"TEST.png",{type:"image/png"})}));}
 async function transition(id:string,transition:string,version?:string){return mutateCatalog(headers,form("lifecycle",{productId:id,version:version??await rev(id),transition}));}
 async function gallery(id:string,mediaId:string,change:string,values:Record<string,string>={}){return mutateCatalog(headers,form("gallery",{productId:id,version:await rev(id),mediaId,change,altText:"TEST updated alt",variantId:"",...values}));}
-async function seed(){await admin.connect();await monitor.connect();const row=(await admin.query("SELECT current_database() db,current_setting('server_version_num') version")).rows[0];assert.equal(row.db,database);assert.equal(row.version,"180006");assert.equal((await admin.query("SELECT count(*)::int n FROM _prisma_migrations")).rows[0].n,7);
+async function seed(){await admin.connect();await monitor.connect();const row=(await admin.query("SELECT current_database() db,current_setting('server_version_num') version")).rows[0];assert.equal(row.db,database);assert.equal(row.version,"180006");if(process.env.G3_SCHEMA_VERIFY==="1")await verifyG3Schema(admin);else assert.equal((await admin.query("SELECT count(*)::int n FROM _prisma_migrations")).rows[0].n,7);
  userId=randomUUID();actorId=randomUUID();sessionId=randomUUID();categoryId=randomUUID();const now=new Date(),token=randomUUID(),expiresAt=new Date(Date.now()+3600000);roleId=(await admin.query("SELECT id FROM admin_roles WHERE name='OWNER'")).rows[0].id;
  await admin.query('INSERT INTO auth_users(id,name,email,"twoFactorEnabled","updatedAt") VALUES($1,\'TEST media operator\',$2,true,$3)',[userId,`${userId}@example.invalid`,now]);await admin.query("INSERT INTO admin_users(id,user_id,role_id,active) VALUES($1,$2,$3,true)",[actorId,userId,roleId]);await admin.query('INSERT INTO auth_sessions(id,"userId",token,"createdAt","updatedAt","expiresAt",mfa_verified_at) VALUES($1,$2,$3,$4,$4,$5,$4)',[sessionId,userId,token,now,expiresAt]);await admin.query('INSERT INTO auth_two_factors(id,secret,"backupCodes","userId",verified) VALUES($1,\'TEST ONLY\',\'[]\',$2,true)',[randomUUID(),userId]);
  Reflect.set(auth.api,"getSession",async(args:{query:unknown})=>{assert.deepEqual(args.query,{disableCookieCache:true,disableRefresh:true});return signedIn?{user:{id:userId},session:{id:sessionId,userId,token,createdAt:now,expiresAt}}:null;});await admin.query("INSERT INTO categories(id,name,slug) VALUES($1,'TEST media category',$2)",[categoryId,`test-${run}`]);png=await sharp({create:{width:40,height:30,channels:4,background:"#235634"}}).png().toBuffer();}
@@ -44,6 +45,25 @@ async function verify(){await seed();if(process.env.MEDIA_VERIFY_BROWSER_ONLY===
  const key=randomUUID(),originalRevision=await rev(f.id);
  await check("real S3 upload is decoded, stored, read-back verified and atomically linked READY",async()=>{const r=await upload(f.id,key,originalRevision);assert(r.ok,r.message);const row=(await admin.query("SELECT a.*,m.id media_id FROM media_assets a JOIN product_media m ON m.asset_id=a.id WHERE a.product_id=$1",[f.id])).rows[0];assert.equal(row.state,"ready");assert(row.ready_at);assetId=row.id;mediaId=row.media_id;const object=await s3.send(new GetObjectCommand({Bucket:bucket,Key:row.object_key}));stored=Buffer.from(await object.Body!.transformToByteArray());assert.equal(stored.length,row.byte_size);assert.equal((await sharp(stored).metadata()).format,"webp");assert.equal(row.width,40);assert.equal(row.height,30);});
  await check("same upload key returns original receipt before stale revision; changed payload conflicts privately",async()=>{assert((await upload(f.id,key,originalRevision)).ok);const changed=form("upload",{productId:f.id,version:originalRevision,idempotencyKey:key,altText:"Changed",file:new File([new Uint8Array(png)],"same.png",{type:"image/png"})});const r=await mutateCatalog(headers,changed);assert(!r.ok);assert.equal(r.code,"CONFLICT");assert.equal((await admin.query("SELECT count(*)::int n FROM media_assets WHERE product_id=$1",[f.id])).rows[0].n,1);});
+ await check("verified covers never bypass authorization, draft privacy or a fresh content check",async()=>{
+  const request=()=>new Request("http://localhost/api/admin/media/"+assetId+"?size=cover");
+  const preview=await mediaResponse(request(),assetId,true);
+  assert.equal(preview.status,200);
+  assert.equal(preview.headers.get("cache-control"),"private, no-store");
+  assert.equal(preview.headers.get("x-content-type-options"),"nosniff");
+  assert(preview.headers.get("content-security-policy")?.includes("sandbox"));
+  const meta=await sharp(Buffer.from(await preview.arrayBuffer())).metadata();
+  assert.deepEqual([meta.width,meta.height,meta.format],[40,30,"webp"]);
+  signedIn=false;
+  try { assert.equal((await mediaResponse(request(),assetId,true)).status,404); }
+  finally { signedIn=true; }
+  assert.equal((await mediaResponse(request(),assetId,false)).status,404);
+  const objectKey=(await admin.query("SELECT object_key FROM media_assets WHERE id=$1",[assetId])).rows[0].object_key;
+  const put=(Body:Buffer)=>s3.send(new PutObjectCommand({Bucket:bucket,Key:objectKey,Body,ContentType:"image/webp"}));
+  await put(Buffer.alloc(stored.length));
+  try { assert.equal((await mediaResponse(request(),assetId,true)).status,404); }
+  finally { await put(stored); }
+ });
  await check("private previews require authorization; draft object is never public and corruption is not served",async()=>{const url=`http://localhost/api/admin/media/${assetId}`;assert.equal((await mediaResponse(new Request(url),assetId,true)).status,200);signedIn=false;assert.equal((await mediaResponse(new Request(url),assetId,true)).status,404);signedIn=true;assert.equal((await mediaResponse(new Request(url),assetId,false)).status,404);const objectKey=(await admin.query("SELECT object_key FROM media_assets WHERE id=$1",[assetId])).rows[0].object_key;await s3.send(new PutObjectCommand({Bucket:bucket,Key:objectKey,Body:Buffer.from("corrupt"),ContentType:"image/webp"}));assert.equal((await mediaResponse(new Request(url),assetId,true)).status,404);await s3.send(new PutObjectCommand({Bucket:bucket,Key:objectKey,Body:stored,ContentType:"image/webp"}));});
  await check("cross-product media and variant association tampering is rejected",async()=>{assert(!(await gallery(other.id,mediaId,"cover")).ok);assert(!(await gallery(f.id,mediaId,"metadata",{variantId:other.variantId})).ok);});
  await check("ordering, exactly-one-cover and alt/variant edits preserve gallery integrity",async()=>{assert((await upload(f.id)).ok);const controls=await getProductControls(headers,f.id);assert.equal(controls.gallery.length,2);const second=controls.gallery[1];assert((await gallery(f.id,second.id,"cover")).ok);assert((await gallery(f.id,second.id,"up")).ok);assert((await gallery(f.id,second.id,"metadata",{variantId:f.variantId})).ok);const rows=(await admin.query("SELECT * FROM product_media WHERE product_id=$1 ORDER BY sort_order",[f.id])).rows;assert.equal(rows[0].id,second.id);assert.equal(rows.filter((r:{is_cover:boolean})=>r.is_cover).length,1);assert.equal(rows[0].variant_id,f.variantId);});
