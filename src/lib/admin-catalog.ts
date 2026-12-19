@@ -68,12 +68,17 @@ export async function getAdminProducts(requestHeaders: Headers, input: Input = {
         select: { id: true, name: true, slug: true, lifecycle: true, category: { select: categorySelect },
           _count: { select: { variants: true } }, variants: { orderBy: { id: "asc" }, take: 1, select: variantSelect(canViewInventory) } },
       }),
-      prisma.category.findMany({ orderBy: [{ sortOrder: "asc" }, { id: "asc" }], take: 101, select: categorySelect }),
+      prisma.category.findMany({ orderBy: [{ sortOrder: "asc" }, { id: "asc" }], take: 26, select: categorySelect }),
     ]);
+    const options = categories.slice(0, 25);
+    if (filters.category && !options.some(c => c.id === filters.category)) {
+      const current = await prisma.category.findUnique({ where: { id: filters.category }, select: categorySelect });
+      if (current) options.push(current);
+    }
     const images = await covers(rows.slice(0, limit).map(row => row.id));
     const items = rows.slice(0, limit).map(row => ({ ...images.get(row.id), id: row.id, name: row.name, slug: row.slug, lifecycle: row.lifecycle,
       category: row.category, variantCount: row._count.variants, exampleVariant: row.variants[0] ? variantDto(row.variants[0], canViewInventory) : null }));
-    return { dashboard, canViewInventory, canWriteProducts, items, filters, categories: categories.slice(0, 100), categoriesTruncated: categories.length > 100,
+    return { dashboard, canViewInventory, canWriteProducts, items, filters, categories: options, categoriesTruncated: categories.length > 25,
       nextCursor: rows.length > limit ? items[items.length - 1].id : null, error: null };
   } catch (error) {
     return { dashboard, canViewInventory, canWriteProducts, items: [], filters: { search: "", category: "" }, categories: [], categoriesTruncated: false,

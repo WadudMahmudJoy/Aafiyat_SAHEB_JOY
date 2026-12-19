@@ -1,4 +1,5 @@
 "use client";
+import { CataloguePicker } from "../catalogue-picker";
 import Link from "next/link";
 import { useActionState, useState } from "react";
 import { createDraftAction, updateDraftAction } from "./draft-actions";
@@ -6,8 +7,8 @@ import { draftLimits, emptyDraft, initialDraftState, type DraftValues } from "@/
 import styles from "./draft.module.css";
 import workflow from "./workflow.module.css";
 
-export type DraftFormProps = { productId?: string; version?: string; values?: DraftValues; categories: { id: string; name: string; active: boolean }[]; truncated?: boolean };
-export default function DraftForm({ productId, version, values = emptyDraft, categories, truncated }: DraftFormProps) {
+export type DraftFormProps = { productId?: string; version?: string; values?: DraftValues; categories: { id: string; name: string; slug: string; active: boolean }[]; truncated?: boolean };
+export default function DraftForm({ productId, version, values = emptyDraft, categories }: DraftFormProps) {
   const [input, setInput] = useState(values);
   const [state, action, pending] = useActionState(productId ? updateDraftAction.bind(null, productId) : createDraftAction, initialDraftState);
   const created = !productId && state.status === "saved";
@@ -30,8 +31,10 @@ export default function DraftForm({ productId, version, values = emptyDraft, cat
     {!created && <form action={action} aria-busy={pending}>
       {productId && <input type="hidden" name="version" value={state.version ?? version ?? ""} />}
       <fieldset disabled={pending || created}><legend className={styles.legend}>Product metadata</legend>
-        <div className={styles.grid}>{field("name", "Product name", true)}<div className={styles.field}><label htmlFor="categoryId">Category *</label><select id="categoryId" name="categoryId" value={input.categoryId} required aria-invalid={!!state.fields.categoryId} aria-describedby={state.fields.categoryId ? "categoryId-error" : undefined} onChange={event => change("categoryId", event.target.value)}><option value="">Choose a category</option>{categories.map(category => <option key={category.id} value={category.id}>{category.name}{category.active ? "" : " (inactive)"}</option>)}</select>{state.fields.categoryId && <p className={styles.error} id="categoryId-error">{state.fields.categoryId}</p>}</div></div>
-        {truncated && <p className={styles.note}>The first 100 categories and any current category are shown.</p>}
+        <div className={styles.grid}>{field("name", "Product name", true)}<div className={styles.field}><label htmlFor="categoryId">Category *</label><CataloguePicker id="categoryId" name="categoryId" label="Category" kind="draft" empty="Choose a category"
+          initial={categories.map(c => ({ id: c.id, label: c.name + " / " + c.slug + (c.active ? "" : " (inactive)") }))}
+          value={input.categoryId} error={!!state.fields.categoryId} onChange={id => change("categoryId", id)}/>{state.fields.categoryId && <p className={styles.error} id="categoryId-error">{state.fields.categoryId}</p>}</div></div>
+
         {field("slug", "Slug", true)}<p className={styles.note}>Use letters, numbers, and single hyphens. Slugs are trimmed and saved in lowercase.</p>
         {field("description", "Description", false, true)}
         <div className={styles.grid}>{field("seoTitle", "SEO title")}{field("seoDescription", "SEO description", false, true)}</div>

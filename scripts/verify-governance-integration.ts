@@ -1,3 +1,6 @@
+import { catalogueChoices } from "../src/lib/catalogue-choices";
+import { createDraftProduct, getDraftEditor, updateDraftProduct } from "../src/lib/admin-product-drafts";
+import { saveDraftVariant } from "../src/lib/admin-product-variants";
 import { verifyG3Schema } from "./verify-g3-schema";
 import assert from "node:assert/strict";
 import { randomUUID,createHmac } from "node:crypto";
@@ -77,6 +80,92 @@ async function verify(){await admin.connect();await monitor.connect();assert.equ
  });
  await check("explicit session revocation and append-only audit retrieval",async()=>{assert((await changeStaff(h,await form(staff.member,"revoke"))).ok);assert.equal(await prisma.session.count({where:{userId:staff.id}}),0);const r=await readAudit(h,{action:"admin.revoke",entity:staff.member});assert.equal(r.rows.length,20);assert.equal(r.rows[0].actor_id,owner.member);for(const sql of ["UPDATE audit_logs SET entity_id='bad'","DELETE FROM audit_logs","TRUNCATE audit_logs"])await assert.rejects(admin.query(sql));});
  await check("governance migration recreation/rollback and existing modules",async()=>{const before=await prisma.adminUser.findMany({orderBy:{id:"asc"}});await admin.query("BEGIN");try{await admin.query("ALTER TABLE admin_users DROP COLUMN governance_version,DROP COLUMN authorization_not_before;DROP INDEX audit_logs_action_created_at_id_idx;DROP INDEX admin_users_active_role_id_id_idx");await admin.query(readFileSync("prisma/migrations/20261030020000_add_admin_governance/migration.sql","utf8").replace(/^BEGIN;\s*/,"").replace(/COMMIT;\s*$/,""));}finally{await admin.query("ROLLBACK");}assert.deepEqual(await prisma.adminUser.findMany({orderBy:{id:"asc"}}),before);const business=await readBusiness(h,"settings");assert(business.available);assert((await readCms(h,["page"])).available);const settings=new FormData();for(const [k,v]of Object.entries({version:business.settings!.version,threshold:"5000.01",lowStock:"",consentVisible:"false",consentNotice:""}))settings.set(k,v);assert((await writeBusiness(h,"settings",settings)).ok);const offer=new FormData();for(const [k,v]of Object.entries({id:randomUUID(),version:"0",name:"TEST E1 offer",coupon:"",kind:"fixed",value:"10.00",startsAt:"2026-10-30T00:00:00.000Z",endsAt:"2026-12-31T00:00:00.000Z",active:"false"}))offer.set(k,v);assert((await writeBusiness(h,"offers",offer)).ok);const content=new FormData();for(const [k,v]of Object.entries({id:randomUUID(),version:"0",kind:"story",slug:"test-e1-story",title:"TEST E1 story",subtitle:"",body:"TEST isolated",ctaLabel:"",ctaUrl:"",seoTitle:"",seoDescription:"",visible:"false",state:"draft",order:"0",products:"",categories:"",table:""}))content.set(k,v);assert((await saveCms(h,content)).ok);for(const action of ["settings.update","offer.create","content.save"])assert.equal((await readAudit(h,{action})).rows.length,1);});
+ if(process.env.G3_SCHEMA_VERIFY==="1")await check("bounded catalogue choices and atomic actor-attributed changes",async()=>{
+  const manager=await identity("PRODUCT_MANAGER");
+  const pm=headers(await login(manager));
+  const reader=headers(await login(await identity("MARKETING_MANAGER")));
+  await admin.query("INSERT INTO categories(name,slug,sort_order,active) SELECT 'Duplicate','selector-'||i,i,i<>101 FROM generate_series(1,110)i");
+  const list=async(kind:"draft"|"products"|"variant",productId?:string)=>{
+    const seen:string[]=[];
+    let cursor="";
+    do {
+      const page=await catalogueChoices(kind==="products"?reader:pm,kind,"",cursor,productId);
+      assert(page.choices.length<=25);
+      seen.push(...page.choices.map(choice=>choice.id));
+      assert.equal(new Set(seen).size,seen.length);
+      cursor=page.next;
+    }while(cursor);
+    return seen;
+  };
+  const categories=await list("draft");
+  assert.equal(categories.length,110);
+  for(const n of [99,100,101,110]){
+    const match=await catalogueChoices(h,"draft","selector-"+n,"");
+    assert.equal(match.choices[0].id,categories[n-1]);
+  }
+  assert.equal((await catalogueChoices(reader,"categories","selector-101","")).choices.length,0);
+  assert.equal((await catalogueChoices(reader,"filter","selector-101","")).choices.length,1);
+  await assert.rejects(catalogueChoices(reader,"draft","",""));
+  await assert.rejects(catalogueChoices(pm,"products","",""));
+  await assert.rejects(catalogueChoices(new Headers(),"filter","",""));
+  await assert.rejects(catalogueChoices(h,"draft","","invalid"));
+  const values={name:"Private test",categoryId:categories[100],slug:"choice-draft",description:"Never record this text",seoTitle:"",seoDescription:""};
+  await assert.rejects(createDraftProduct(reader,values));
+  const saved=await createDraftProduct(pm,values);
+  assert(saved.ok);
+  const id=saved.productId;
+  const editor=await getDraftEditor(pm,id);
+  assert(editor.categories.some(c=>c.id===values.categoryId&&!c.active));
+  const same=await updateDraftProduct(pm,id,saved.version,values);
+  assert(same.ok);
+  assert.equal(await prisma.auditLog.count({where:{entityId:id}}),1);
+  const race=await Promise.all(["One","Two"].map(name=>updateDraftProduct(pm,id,same.version,{...values,name})));
+  assert.equal(race.filter(x=>x.ok).length,1);
+  const events=await readAudit(h,{entity:id,action:"product.update"});
+  assert.equal(events.rows.length,1);
+  assert.equal(events.rows[0].actor_id,manager.member);
+  assert.deepEqual(events.rows[0].summary,{changed:["name"]});
+  await assert.rejects(readAudit(pm,{entity:id}));
+  const v={sku:"SELECT-ONE",sizeCode:"l",sizeLabel:"Large",colorCode:"red",colorLabel:"Red",price:"1.01"};
+  const variant=await saveDraftVariant(pm,id,null,null,v);
+  assert(variant.ok);
+  const update=await saveDraftVariant(h,id,variant.variantId,variant.version,{...v,price:"1.02"});
+  assert(update.ok);
+  assert((await saveDraftVariant(h,id,variant.variantId,update.version,{...v,price:"1.02"})).ok);
+  assert.equal(await prisma.auditLog.count({where:{entityId:variant.variantId}}),2);
+  const price=await readAudit(h,{entity:variant.variantId,action:"variant.update"});
+  assert.deepEqual(price.rows[0].summary,{productId:id,changed:["priceMinor"],fromPriceMinor:"101",toPriceMinor:"102"});
+  const before=await prisma.product.findUniqueOrThrow({where:{id}});
+  const revision=(await getDraftEditor(pm,id)).product!.version;
+  await admin.query("CREATE FUNCTION reject_catalogue_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture failure'; END $$; CREATE TRIGGER reject_catalogue BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION reject_catalogue_audit()");
+  try {
+    assert(!(await updateDraftProduct(pm,id,revision,{...values,name:"Rollback"})).ok);
+    assert(!(await saveDraftVariant(pm,id,null,null,{...v,sku:"ROLLBACK",sizeCode:"s"})).ok);
+    assert.deepEqual(await prisma.product.findUniqueOrThrow({where:{id}}),before);
+    assert.equal(await prisma.productVariant.count({where:{productId:id}}),1);
+  }finally{await admin.query("DROP TRIGGER reject_catalogue ON audit_logs; DROP FUNCTION reject_catalogue_audit()");}
+  await admin.query("INSERT INTO product_variants(product_id,sku,size_code,size_label,color_code,color_label,price_minor) SELECT $1,'PAGE-'||i,'s'||i,'Size','red','Red',1 FROM generate_series(1,210)i",[id]);
+  const variants=await list("variant",id);
+  assert.equal(variants.length,211);
+  assert.equal((await catalogueChoices(pm,"variant","page-210","",id)).choices.length,1);
+  await assert.rejects(catalogueChoices(reader,"variant","","",id));
+  await admin.query("INSERT INTO products(name,slug,category_id,description) SELECT 'CMS duplicate','eligible-'||i,$1,'Test' FROM generate_series(1,110)i",[categories[0]]);
+  await admin.query("INSERT INTO product_variants(product_id,sku,size_code,size_label,color_code,color_label,price_minor,active) SELECT id,upper(slug),'s','Size','red','Red',1,true FROM products WHERE slug LIKE 'eligible-%'");
+  await admin.query("WITH src AS (SELECT id product,gen_random_uuid() asset FROM products WHERE slug LIKE 'eligible-%') INSERT INTO media_assets(id,product_id,actor_admin_id,object_key,byte_size,width,height,stored_hash,request_fingerprint,idempotency_key,state,ready_at) SELECT asset,product,$1,'products/'||product||'/'||asset||'.webp',1,1,1,repeat('a',64),repeat('b',64),gen_random_uuid(),'ready',now() FROM src",[manager.member]);
+  await admin.query("INSERT INTO product_media(product_id,asset_id,alt_text,sort_order,is_cover) SELECT product_id,id,'Test',0,true FROM media_assets");
+  await admin.query("UPDATE products SET lifecycle='active' WHERE slug LIKE 'eligible-%'");
+  const products=await list("products");
+  assert.equal(products.length,110);
+  const last=await prisma.product.findUniqueOrThrow({where:{id:products[109]}});
+  assert((await catalogueChoices(reader,"products",last.slug,"")).choices.some(x=>x.id===last.id));
+  const form=new FormData();
+  for(const [key,value] of Object.entries({id:randomUUID(),version:"0",kind:"story",slug:"ordered-choice",title:"Test",subtitle:"",body:"",ctaLabel:"",ctaUrl:"",seoTitle:"",seoDescription:"",visible:"false",state:"draft",order:"0",products:[last.id,products[0]].join(","),categories:categories[109],table:""}))form.set(key,value);
+  assert((await saveCms(reader,form)).ok);
+  const story=(await readCms(reader,["story"])).entries.find(e=>e.slug==="ordered-choice");
+  assert.deepEqual(story?.references.map(x=>x.productId??x.categoryId),[last.id,products[0],categories[109]]);
+  form.set("version","1");form.set("state","published");form.set("categories",categories[100]);
+  assert(!(await saveCms(reader,form)).ok);
+ });
  if(process.env.GOVERNANCE_BROWSER==="1")await check("actual password/TOTP governance browser acceptance",browserFixture);
  return {status:"PASSED",cases:results};
 }

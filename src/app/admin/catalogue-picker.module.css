@@ -1,0 +1,10 @@
+.references, .picker { min-width: 0; max-width: 100%; }
+.picker { margin-top: 8px; font-size: 14px; color: #263b32; }
+.picker summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.picker p, .references p { margin: 6px 0; font-size: 13px; }
+.actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+.actions input { flex: 1 1 140px; min-width: 0; max-width: 100%; }
+.picker button { background: #fffefa; color: #263b32; border: 1px solid #a4b3a5; border-radius: 4px; min-height: 44px; padding: 8px; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
+.picker button:disabled { opacity: .65; cursor: default; }
+.choice { display: block; width: 100%; text-align: left; margin-bottom: 4px; }
+.picker :focus-visible { outline: 3px solid #967035; outline-offset: 2px; }

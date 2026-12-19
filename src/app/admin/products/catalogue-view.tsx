@@ -1,3 +1,4 @@
+import { CataloguePicker } from "../catalogue-picker";
 import Link from "next/link";
 import ProductCover from "./product-cover";
 import type { AdminCatalogue, AdminProductDetail } from "@/lib/admin-catalog";
@@ -20,10 +21,12 @@ export function CatalogueView({ catalogue }: { catalogue: AdminCatalogue }) {
     </header>
     <form action="/admin/products" method="get" className={styles.filters}>
       <div className={styles.field}><label htmlFor="product-search">Search name or slug</label><input id="product-search" name="search" type="search" maxLength={100} defaultValue={catalogue.filters.search} /></div>
-      <div className={styles.field}><label htmlFor="product-category">Category</label><select id="product-category" name="category" defaultValue={catalogue.filters.category}><option value="">All categories</option>{catalogue.filters.category && !catalogue.categories.some(category => category.id === catalogue.filters.category) && <option value={catalogue.filters.category}>Selected category unavailable</option>}{catalogue.categories.map(category => <option key={category.id} value={category.id}>{category.name}{category.active ? "" : " (inactive)"}</option>)}</select></div>
+      <div className={styles.field}><label htmlFor="product-category">Category</label><CataloguePicker key={catalogue.filters.category} id="product-category" kind="filter" name="category" label="Category" empty="All categories"
+        initial={catalogue.categories.map(c => ({ id: c.id, label: c.name + " / " + c.slug + (c.active ? "" : " (inactive)") }))}
+        value={catalogue.filters.category}/></div>
       <button className={styles.button} type="submit">Apply filters</button><Link prefetch={false} className={styles.link} href="/admin/products">Clear</Link>
     </form>
-    {catalogue.categoriesTruncated && <p className={styles.note}>The first 100 categories are shown in the filter.</p>}
+
     {catalogue.items.length ? <div className={styles.scroll} role="region" aria-label="Scrollable product catalogue" tabIndex={0}><table className={styles.table}><caption>Products on this page. Prices and availability describe the first variant, not the whole product.</caption><thead><tr><th scope="col">Product</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Variants / example price</th>{catalogue.canViewInventory && <th scope="col">Available · first variant</th>}</tr></thead><tbody>{catalogue.items.map(product => <tr key={product.id}>
       <td><Link prefetch={false} href={`/admin/products/${product.id}`}>{product.name}</Link><small>{product.slug}</small></td><td>{product.category.name}{!product.category.active && <small>Inactive category</small>}</td><td><span className={styles.status}>{product.lifecycle}</span></td>
       <td>{product.variantCount} {product.variantCount === 1 ? "variant" : "variants"}{product.exampleVariant ? <><small>{formatCataloguePrice(product.exampleVariant.priceMinor, product.exampleVariant.currency)}</small><small>{product.exampleVariant.sku} · {product.exampleVariant.active ? "Active" : "Inactive"}</small></> : <small>No variant price available</small>}</td>

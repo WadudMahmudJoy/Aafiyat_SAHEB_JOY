@@ -1,4 +1,5 @@
 import "server-only";
+import { catalogueActions, catalogueFields } from "./catalogue-audit";
 import { prisma } from "./prisma";
 import { auth } from "./auth";
 import { requireAdminPermission } from "./admin-authorization";
@@ -8,7 +9,7 @@ import { ADMIN_PERMISSIONS,hasAdminPermission } from "./admin-permissions";
 import { strictBusinessFields,plainText } from "./business-rules";
 import { identifier } from "./media-validation";
 export const STAFF_ROLES=["PRODUCT_MANAGER","ORDER_MANAGER","MARKETING_MANAGER"] as const;
-export const AUDIT_ACTIONS=["settings.update","offer.create","offer.update","content.save","content.upload","content.remove-image","admin.role","admin.activate","admin.deactivate","admin.revoke","invitation.create","invitation.revoke","invitation.expire","invitation.delivery","onboarding.start","onboarding.mail","onboarding.verify","onboarding.provision","onboarding.close","onboarding.enroll","onboarding.activate"] as const;
+export const AUDIT_ACTIONS=[...catalogueActions,"settings.update","offer.create","offer.update","content.save","content.upload","content.remove-image","admin.role","admin.activate","admin.deactivate","admin.revoke","invitation.create","invitation.revoke","invitation.expire","invitation.delivery","onboarding.start","onboarding.mail","onboarding.verify","onboarding.provision","onboarding.close","onboarding.enroll","onboarding.activate"] as const;
 const permissions=["OWNER",...STAFF_ROLES].map(role=>({role,permissions:ADMIN_PERMISSIONS.filter(p=>hasAdminPermission(role,p))}));
 class Conflict extends Error{}
 class Policy extends Error{}
@@ -57,7 +58,7 @@ export async function readAudit(headers:Headers,query:{action?:string;actor?:str
  const where = filters.length ? Prisma.sql`WHERE ${Prisma.join(filters, " AND ")}` : Prisma.empty;
  const rows=await prisma.$queryRaw<{id:string;actor_id:string;actor_name:string;action:string;entity_id:string;at:string;summary:unknown}[]>`SELECT a.id,a.actor_id,u.name AS actor_name,a.action,a.entity_id,to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at,a.summary FROM audit_logs a JOIN admin_users m ON m.id=a.actor_id JOIN auth_users u ON u.id=m.user_id ${where} ORDER BY a.created_at DESC,a.id DESC LIMIT 21`;
  // Do not render arbitrary historic JSON payloads: only known safe scalar categories.
- const safe=["version","noticeVersion","changed","kind","state","active","retainedTombstone","fromRole","toRole","revokedSessions","attempts"];
- const output=rows.slice(0,20).map(r=>({...r,summary:Object.fromEntries(Object.entries(r.summary as Record<string,unknown>).filter(([k,v])=>safe.includes(k)&&(typeof v==="boolean"||typeof v==="number"||typeof v==="string"&&/^[A-Za-z0-9_.-]{1,40}$/.test(v)||k==="changed"&&Array.isArray(v)&&v.every(x=>["shipping","lowStock","consent"].includes(x)))))}));
+ const safe=["productId","fromState","toState","fromPriceMinor","toPriceMinor","fromOrder","toOrder","fromVariant","toVariant","previousCover","nextCover","isCover","version","noticeVersion","changed","kind","state","active","retainedTombstone","fromRole","toRole","revokedSessions","attempts"];
+ const output=rows.slice(0,20).map(r=>({...r,summary:Object.fromEntries(Object.entries(r.summary as Record<string,unknown>).filter(([k,v])=>safe.includes(k)&&(typeof v==="boolean"||typeof v==="number"||typeof v==="string"&&/^[A-Za-z0-9_.-]{1,40}$/.test(v)||k==="changed"&&Array.isArray(v)&&v.every(x=>["shipping","lowStock","consent",...catalogueFields].includes(x)))))}));
  const last=output.at(-1);return {dashboard,rows:output,nextCursor:rows.length>20&&last?Buffer.from(JSON.stringify([last.at,last.id])).toString("base64url"):null};
 }

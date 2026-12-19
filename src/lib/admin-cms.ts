@@ -17,13 +17,9 @@ const select={id:true,kind:true,slug:true,title:true,subtitle:true,body:true,cta
 export async function readCms(headers:Headers,kinds:CmsKind[],cursor?:string){
  const dashboard=await getAdminDashboard(headers,"content:manage");const after=cursor?identifier(cursor):null;
  const [schema]=await prisma.$queryRaw<{available:boolean}[]>`SELECT to_regclass('public.content_entries') IS NOT NULL AS available`;
- if(!schema.available)return {dashboard,available:false,entries:[],nextCursor:null,products:[],categories:[],storage:storageConfigured()};
+ if(!schema.available)return {dashboard,available:false,entries:[],nextCursor:null,storage:storageConfigured()};
  const rows=await prisma.contentEntry.findMany({where:{kind:{in:kinds},...(after?{id:{gt:after}}:{})},orderBy:{id:"asc"},take:21,select});
- const [products,categories]=await Promise.all([
-  prisma.product.findMany({where:{lifecycle:"active",archivedAt:null,category:{active:true},variants:{some:{active:true,archivedAt:null,priceMinor:{gt:BigInt(0)},currency:"BDT"}},gallery:{some:{asset:{state:"ready"}}}},orderBy:{id:"asc"},take:100,select:{id:true,name:true}}),
-  prisma.category.findMany({where:{active:true},orderBy:[{sortOrder:"asc"},{id:"asc"}],take:100,select:{id:true,name:true}})
- ]);
- return {dashboard,available:true,entries:rows.slice(0,20).map(r=>({...r,version:r.version.toString()})),nextCursor:rows.length>20?rows[19].id:null,products,categories,storage:storageConfigured()};
+ return {dashboard,available:true,entries:rows.slice(0,20).map(r=>({...r,version:r.version.toString()})),nextCursor:rows.length>20?rows[19].id:null,storage:storageConfigured()};
 }
 async function checkReferences(tx:Tx,products:string[],categories:string[],published:boolean){
  // Lock in stable product then category order, independent of editorial order.

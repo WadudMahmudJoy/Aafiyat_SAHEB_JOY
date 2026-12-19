@@ -1,4 +1,5 @@
 import "server-only";
+import { auditCatalogue, changedFields } from "./catalogue-audit";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -40,14 +41,31 @@ async function upload(headers:Headers,form:FormData,actor:string){
  try{await storeVerified(asset.objectKey,image.bytes,image.storedHash);}catch(error){await prisma.$executeRaw`UPDATE media_assets SET upload_attempt_id=NULL,upload_attempt_expires_at=NULL WHERE id=${asset.id}::uuid AND state='pending' AND upload_attempt_id=${attempt}::uuid`;throw error;}
  // Authorization is refreshed after object I/O, before the transaction exposes an image.
  const principal=await writer(headers);if(principal.adminUserId!==actor)reject("ACCESS_DENIED","Catalogue access denied.");
- return transaction(async tx=>{const p=await parent(tx,productId);editable(p.lifecycle);const [current]=await tx.$queryRaw<{state:string;ready:boolean;valid:boolean}[]>`SELECT state,ready_at IS NOT NULL AS ready,(upload_attempt_id=${attempt}::uuid AND upload_attempt_expires_at>clock_timestamp()) AS valid FROM media_assets WHERE id=${asset.id}::uuid FOR UPDATE`;if(current.ready)return {ok:true as const,productId,message:`Recorded upload receipt: ${asset.id}.`};if(current.state!=="pending"||!current.valid||p.version!==expected)reject("CONFLICT","The product changed or the upload attempt expired. Reload before retrying.");const count=await tx.productMedia.count({where:{productId}});if(count>=20)reject("LIMIT","A product supports at most twenty images.");await tx.$executeRaw`UPDATE media_assets SET state='ready',ready_at=clock_timestamp(),upload_attempt_id=NULL,upload_attempt_expires_at=NULL WHERE id=${asset.id}::uuid`;await tx.productMedia.create({data:{productId,assetId:asset.id,altText:alt,sortOrder:count,isCover:count===0}});await advance(tx,productId);return {ok:true as const,productId,message:`Image verified and recorded. Upload receipt: ${asset.id}. Reload before another operation.`};});
+ return transaction(async tx=>{const p=await parent(tx,productId);editable(p.lifecycle);const [current]=await tx.$queryRaw<{state:string;ready:boolean;valid:boolean}[]>`SELECT state,ready_at IS NOT NULL AS ready,(upload_attempt_id=${attempt}::uuid AND upload_attempt_expires_at>clock_timestamp()) AS valid FROM media_assets WHERE id=${asset.id}::uuid FOR UPDATE`;if(current.ready)return {ok:true as const,productId,message:`Recorded upload receipt: ${asset.id}.`};if(current.state!=="pending"||!current.valid||p.version!==expected)reject("CONFLICT","The product changed or the upload attempt expired. Reload before retrying.");const count=await tx.productMedia.count({where:{productId}});if(count>=20)reject("LIMIT","A product supports at most twenty images.");await tx.$executeRaw`UPDATE media_assets SET state='ready',ready_at=clock_timestamp(),upload_attempt_id=NULL,upload_attempt_expires_at=NULL WHERE id=${asset.id}::uuid`;await tx.productMedia.create({data:{productId,assetId:asset.id,altText:alt,sortOrder:count,isCover:count===0}});await advance(tx,productId);
+  await auditCatalogue(tx,actor,"gallery.upload",asset.id,{productId,toOrder:count,isCover:count===0});
+  return {ok:true as const,productId,message:`Image verified and recorded. Upload receipt: ${asset.id}. Reload before another operation.`};});
 }
 export async function mutateCatalog(headers:Headers,form:FormData):Promise<CatalogResult>{try{
  const principal=await writer(headers);const operation=form.get("operation");if(operation==="upload")return await upload(headers,form,principal.adminUserId);
  if(operation==="createCategory"||operation==="updateCategory"){
   const edit=operation==="updateCategory",v=strictFields(form,["operation","name","slug","active","sortOrder","seoTitle","seoDescription",...(edit?["categoryId","version"]:[])]);
   const name=normalized(v.name,120,true),slug=normalized(v.slug,100,true).toLowerCase(),seoTitle=normalized(v.seoTitle,70),seoDescription=normalized(v.seoDescription,160);if(!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)||!["true","false"].includes(String(v.active))||typeof v.sortOrder!=="string"||!/^\d{1,7}$/.test(v.sortOrder)||Number(v.sortOrder)>1000000)reject();const data={name,slug,active:v.active==="true",sortOrder:Number(v.sortOrder),seoTitle:seoTitle||null,seoDescription:seoDescription||null};
-  await transaction(async tx=>{if(!edit){await tx.category.create({data});return;}const id=identifier(v.categoryId),expected=revision(v.version);const [row]=await tx.$queryRaw<{version:string}[]>`SELECT to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version FROM categories WHERE id=${id}::uuid FOR UPDATE`;if(!row||row.version!==expected)reject("CONFLICT","This category changed. Reload before saving.");await tx.$executeRaw`UPDATE categories SET name=${name},slug=${slug},active=${data.active},sort_order=${data.sortOrder},seo_title=${data.seoTitle},seo_description=${data.seoDescription},updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=${id}::uuid`;});return {ok:true,message:"Category saved. Reload to see current metadata."};
+  await transaction(async tx=>{if(!edit){
+    const created=await tx.category.create({data,select:{id:true}});
+    await auditCatalogue(tx,principal.adminUserId,"category.create",created.id,{active:data.active,toOrder:data.sortOrder});
+    return;
+  }
+  const id=identifier(v.categoryId),expected=revision(v.version);const [row]=await tx.$queryRaw<{version:string}[]>`SELECT to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version FROM categories WHERE id=${id}::uuid FOR UPDATE`;if(!row||row.version!==expected)reject("CONFLICT","This category changed. Reload before saving.");
+  const before=await tx.category.findUniqueOrThrow({where:{id},select:{
+    name:true,slug:true,active:true,sortOrder:true,seoTitle:true,seoDescription:true,
+  }});
+  const changed=changedFields(before,data);
+  await tx.$executeRaw`UPDATE categories SET name=${name},slug=${slug},active=${data.active},sort_order=${data.sortOrder},seo_title=${data.seoTitle},seo_description=${data.seoDescription},updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=${id}::uuid`;
+  await auditCatalogue(tx,principal.adminUserId,"category.update",id,{
+    changed,...(changed.includes("active")&&{active:data.active}),
+    ...(changed.includes("sortOrder")&&{fromOrder:before.sortOrder,toOrder:data.sortOrder}),
+  });
+  });return {ok:true,message:"Category saved. Reload to see current metadata."};
  }
  if(operation==="lifecycle"){
   const v=strictFields(form,["operation","productId","version","transition"]),id=identifier(v.productId),expected=revision(v.version),target=v.transition;if(!["publish","discontinue","archive"].includes(String(target)))reject();
@@ -61,6 +79,7 @@ export async function mutateCatalog(headers:Headers,form:FormData):Promise<Catal
    }else reject("INELIGIBLE","This transition is unavailable. Active products must be discontinued before archiving.");
    await tx.$executeRaw`UPDATE products SET lifecycle=${next},archived_at=CASE WHEN ${next}='archived' THEN clock_timestamp() ELSE NULL END,updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=${id}::uuid`;
    const [r]=await tx.$queryRaw<{version:string}[]>`SELECT to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version FROM products WHERE id=${id}::uuid`;await tx.productLifecycleEvent.create({data:{productId:id,actorAdminId:principal.adminUserId,fromState:p.lifecycle,toState:next,revision:r.version}});
+   await auditCatalogue(tx,principal.adminUserId,"product.lifecycle",id,{fromState:p.lifecycle,toState:next});
   });return {ok:true,productId:id,message:"Product lifecycle updated and audit evidence recorded. Reload to view current state."};
  }
  if(operation==="gallery"){
@@ -76,7 +95,29 @@ export async function mutateCatalog(headers:Headers,form:FormData):Promise<Catal
      if(p.lifecycle==="active"&&items.length===1)reject("INELIGIBLE","Discontinue the product before removing its last image.");await tx.productMedia.delete({where:{id:mediaId}});list.splice(index,1);if(item.isCover&&list[0])await tx.productMedia.update({where:{id:list[0].id},data:{isCover:true}});await tx.$executeRaw`UPDATE media_assets SET state='delete_pending',delete_after=clock_timestamp()+interval '24 hours' WHERE id=${item.assetId}::uuid`;
     }else{const adjacent=change==="up"?index-1:index+1;if(adjacent<0||adjacent>=list.length)reject("NO_CHANGE","This image is already at the edge of the gallery.");[list[index],list[adjacent]]=[list[adjacent],list[index]];}
     await tx.$executeRaw`SET CONSTRAINTS product_media_product_id_sort_order_key DEFERRED`;for(let i=0;i<list.length;i++)await tx.productMedia.update({where:{id:list[i].id},data:{sortOrder:i}});
-   }await advance(tx,id);
+   }
+   await advance(tx,id);
+   const actor=principal.adminUserId;
+   const productId=id;
+   if(change==="metadata"){
+     const changed=changedFields(item,{altText:alt,variantId});
+     await auditCatalogue(tx,actor,"gallery.metadata",item.assetId,{
+       productId,changed,...(changed.includes("variantId")&&{fromVariant:item.variantId,toVariant:variantId}),
+     });
+   }else if(change==="cover"){
+     if(!item.isCover)await auditCatalogue(tx,actor,"gallery.cover",item.assetId,{
+       productId,previousCover:items.find(m=>m.isCover)?.assetId,nextCover:item.assetId,
+     });
+   }else if(change==="remove"){
+     await auditCatalogue(tx,actor,"gallery.remove",item.assetId,{
+       productId,fromOrder:item.sortOrder,isCover:item.isCover,
+       ...(item.isCover&&{nextCover:items.find(m=>m.id!==mediaId)?.assetId}),
+     });
+   }else{
+     await auditCatalogue(tx,actor,"gallery.reorder",item.assetId,{
+       productId,fromOrder:item.sortOrder,toOrder:items.indexOf(item)+(change==="up"?-1:1),
+     });
+   }
   });return {ok:true,productId:id,message:"Gallery updated. Removed associations retain objects for safe delayed cleanup. Reload before another operation."};
  }
  reject();
@@ -85,7 +126,7 @@ export async function mutateCatalog(headers:Headers,form:FormData):Promise<Catal
 export async function getProductControls(headers:Headers,value:string,after?:unknown){const dashboard=await getAdminDashboard(headers,"catalog:read"),id=identifier(value),cursor=after===undefined?null:identifier(after);
  const [product]=await prisma.$queryRaw<{id:string;name:string;lifecycle:string;categoryId:string;version:string}[]>`SELECT id,name,lifecycle,category_id AS "categoryId",to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version FROM products WHERE id=${id}::uuid`;if(!product)reject("NOT_FOUND","Product unavailable.");
  const [schema]=await prisma.$queryRaw<{available:boolean}[]>`SELECT to_regclass('public.media_assets') IS NOT NULL AS available`;if(!schema.available)return {dashboard,product,available:false as const,canWrite:false,gallery:[],variants:[],reasons:["Media schema awaits separately authorized deployment."],events:[],nextCursor:null,storage:storageConfigured()};
- const data=await transaction(async tx=>{const gallery=await tx.productMedia.findMany({where:{productId:id,asset:{state:"ready"}},orderBy:{sortOrder:"asc"},select:{id:true,assetId:true,altText:true,variantId:true,isCover:true,sortOrder:true}});const variants=await tx.productVariant.findMany({where:{productId:id,archivedAt:null},orderBy:{id:"asc"},take:200,select:{id:true,sku:true}});const reasons=await eligibility(tx,product);const events=await tx.$queryRaw<{id:string;fromState:string;toState:string;actor:string;createdAt:string}[]>`SELECT e.id,e.from_state AS "fromState",e.to_state AS "toState",u.name AS actor,to_char(e.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt" FROM product_lifecycle_events e JOIN admin_users a ON a.id=e.actor_admin_id JOIN auth_users u ON u.id=a.user_id WHERE e.product_id=${id}::uuid AND (${cursor}::uuid IS NULL OR (e.created_at,e.id)<(SELECT created_at,id FROM product_lifecycle_events WHERE product_id=${id}::uuid AND id=${cursor}::uuid)) ORDER BY e.created_at DESC,e.id DESC LIMIT 21`;return {gallery,variants,reasons,events:events.slice(0,20),nextCursor:events.length>20?events[19].id:null};});return {dashboard,product,available:true as const,canWrite:hasAdminPermission(dashboard.role,"catalog:write"),...data,storage:storageConfigured()};
+ const data=await transaction(async tx=>{const gallery=await tx.productMedia.findMany({where:{productId:id,asset:{state:"ready"}},orderBy:{sortOrder:"asc"},select:{id:true,assetId:true,altText:true,variantId:true,variant:{select:{sku:true}},isCover:true,sortOrder:true}});const variants=await tx.productVariant.findMany({where:{productId:id,archivedAt:null},orderBy:{id:"asc"},take:25,select:{id:true,sku:true}});const reasons=await eligibility(tx,product);const events=await tx.$queryRaw<{id:string;fromState:string;toState:string;actor:string;createdAt:string}[]>`SELECT e.id,e.from_state AS "fromState",e.to_state AS "toState",u.name AS actor,to_char(e.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt" FROM product_lifecycle_events e JOIN admin_users a ON a.id=e.actor_admin_id JOIN auth_users u ON u.id=a.user_id WHERE e.product_id=${id}::uuid AND (${cursor}::uuid IS NULL OR (e.created_at,e.id)<(SELECT created_at,id FROM product_lifecycle_events WHERE product_id=${id}::uuid AND id=${cursor}::uuid)) ORDER BY e.created_at DESC,e.id DESC LIMIT 21`;return {gallery,variants,reasons,events:events.slice(0,20),nextCursor:events.length>20?events[19].id:null};});return {dashboard,product,available:true as const,canWrite:hasAdminPermission(dashboard.role,"catalog:write"),...data,storage:storageConfigured()};
 }
 export async function getCategoryControls(headers:Headers,cursor?:unknown){const dashboard=await getAdminDashboard(headers,"catalog:read"),after=cursor===undefined?null:identifier(cursor);const rows=await prisma.$queryRaw<{id:string;name:string;slug:string;active:boolean;sortOrder:number;seoTitle:string|null;seoDescription:string|null;version:string}[]>`SELECT id,name,slug,active,sort_order AS "sortOrder",seo_title AS "seoTitle",seo_description AS "seoDescription",to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version FROM categories WHERE (${after}::uuid IS NULL OR id>${after}::uuid) ORDER BY id LIMIT 26`;return {dashboard,canWrite:hasAdminPermission(dashboard.role,"catalog:write"),items:rows.slice(0,25),nextCursor:rows.length>25?rows[24].id:null};}
 

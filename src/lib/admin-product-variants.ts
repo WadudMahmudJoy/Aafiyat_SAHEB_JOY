@@ -1,4 +1,5 @@
 import "server-only";
+import { auditCatalogue, changedFields } from "./catalogue-audit";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { auth } from "@/lib/auth";
@@ -11,7 +12,7 @@ type Result = { ok: true; variantId: string; version: string } | { ok: false; co
 async function writer(headers: Headers) {
   const base = auth.options.baseURL;
   if (typeof base !== "string" || headers.get("origin") !== new URL(base).origin || headers.get("sec-fetch-site") === "cross-site") throw new Error("Variant write denied.");
-  await requireAdminPermission("catalog:write", headers);
+  return requireAdminPermission("catalog:write", headers);
 }
 async function parent(tx: Prisma.TransactionClient, productId: string) {
   if (typeof productId !== "string" || !draftUuid.test(productId)) throw new VariantWriteError("NOT_FOUND", "Product unavailable.");
@@ -33,7 +34,7 @@ function failure(error: unknown): Result {
   return { ok: false, code: "UNAVAILABLE", message: "The variant could not be saved. Check the product before retrying.", fields: {} };
 }
 export async function saveDraftVariant(headers: Headers, productId: string, variantId: string | null, version: unknown, input: unknown): Promise<Result> {
-  await writer(headers);
+  const actor = await writer(headers);
   try {
     const parsed = validateVariant(input);
     if (!parsed.valid || parsed.priceMinor === null) throw new VariantWriteError("VALIDATION", "Check the variant fields. Only metadata and a BDT price are accepted.", parsed.fields);
@@ -46,13 +47,26 @@ export async function saveDraftVariant(headers: Headers, productId: string, vari
         const row = await tx.productVariant.create({ data: { productId: productId.toLowerCase(), sku: v.sku, sizeCode: v.sizeCode, sizeLabel: v.sizeLabel, colorCode: v.colorCode, colorLabel: v.colorLabel, priceMinor: parsed.priceMinor!, currency: "BDT" }, select: { id: true } });
         // Existing schema defaults apply. No lifecycle toggle or inventory initialization.
         id = row.id;
+        await auditCatalogue(tx, actor.adminUserId, "variant.create", id, {
+          productId: productId.toLowerCase(), toPriceMinor: parsed.priceMinor!.toString(),
+        });
       } else {
         const rows = await tx.$queryRaw<{ version: string; currency: string; archivedAt: Date | null }[]>`SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version, currency, archived_at AS "archivedAt" FROM product_variants WHERE id = ${variantId}::uuid AND product_id = ${productId}::uuid FOR UPDATE`;
         if (!rows.length) throw new VariantWriteError("NOT_FOUND", "Variant unavailable for this product.");
         if (rows[0].archivedAt || rows[0].currency !== "BDT") throw new VariantWriteError("UNSUPPORTED", "Archived or unsupported-currency variants cannot be edited here.");
         if (rows[0].version !== version) throw new VariantWriteError("CONFLICT", "This variant changed. Reload the latest values and reapply your changes.");
+        const before = await tx.productVariant.findUniqueOrThrow({ where: { id: variantId }, select: {
+          sku: true, sizeCode: true, sizeLabel: true, colorCode: true, colorLabel: true, priceMinor: true,
+        } });
+        const changed = changedFields(before, { ...v, priceMinor: parsed.priceMinor! });
         await tx.$executeRaw`UPDATE product_variants SET sku = ${v.sku}, size_code = ${v.sizeCode}, size_label = ${v.sizeLabel}, color_code = ${v.colorCode}, color_label = ${v.colorLabel}, price_minor = ${parsed.priceMinor}, updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond') WHERE id = ${variantId}::uuid AND product_id = ${productId}::uuid`;
         id = variantId.toLowerCase();
+        await auditCatalogue(tx, actor.adminUserId, "variant.update", id, {
+          productId: productId.toLowerCase(), changed,
+          ...(changed.includes("priceMinor") && {
+            fromPriceMinor: before.priceMinor.toString(), toPriceMinor: parsed.priceMinor!.toString(),
+          }),
+        });
       }
       const rows = await tx.$queryRaw<{ version: string }[]>`SELECT to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version FROM product_variants WHERE id = ${id}::uuid`;
       return { ok: true as const, variantId: id, version: rows[0].version };
