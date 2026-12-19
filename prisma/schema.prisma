@@ -222,7 +222,7 @@ model AdminUser {
   invitations AdminInvitation[] @relation("InvitationIssuer")
   revokedInvitations AdminInvitation[] @relation("InvitationRevoker")
   governanceVersion BigInt @default(1) @map("governance_version")
-  authorizationNotBefore DateTime @default(dbgenerated("'epoch'::timestamptz")) @map("authorization_not_before") @db.Timestamptz(3)
+  authorizationNotBefore DateTime @default(dbgenerated("'1970-01-01 00:00:00+00'::timestamp with time zone")) @map("authorization_not_before") @db.Timestamptz(3)
  contentEntries ContentEntry[]
  contentAssets ContentAsset[]
   id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -309,12 +309,12 @@ model AdminOnboarding {
  enrollmentFailures Int @default(0) @map("enrollment_failures")
  enrollmentLockedUntil DateTime? @map("enrollment_locked_until") @db.Timestamptz(6)
  activatedAt DateTime? @map("activated_at") @db.Timestamptz(6)
- enrollmentFactor TwoFactor? @relation(fields:[enrollmentFactorId,userId],references:[id,userId],onDelete:Restrict,onUpdate:Restrict)
+ enrollmentFactor TwoFactor? @relation(fields:[enrollmentFactorId,userId],references:[id,userId],onDelete:Restrict,onUpdate:Restrict,map:"admin_onboarding_enrollment_factor_fkey")
  invitation AdminInvitation @relation(fields:[invitationId],references:[id],onDelete:Restrict,onUpdate:Restrict)
  user User? @relation(fields:[userId],references:[id],onDelete:Restrict,onUpdate:Restrict)
  member AdminUser? @relation(fields:[membershipId,userId],references:[id,userId],onDelete:Restrict,onUpdate:Restrict)
  challenges AdminMailboxChallenge[] @relation("OnboardingChallenges")
- verifiedChallenge AdminMailboxChallenge? @relation("VerifiedMailboxChallenge",fields:[id,verifiedChallengeId],references:[onboardingId,id],onDelete:Restrict,onUpdate:Restrict)
+ verifiedChallenge AdminMailboxChallenge? @relation("VerifiedMailboxChallenge",fields:[id,verifiedChallengeId],references:[onboardingId,id],onDelete:Restrict,onUpdate:Restrict,map:"admin_onboarding_verified_challenge_fkey")
  @@index([invitationId,createdAt(sort:Desc)],map:"admin_onboarding_invitation_created_idx")
  @@unique([membershipId,userId],map:"admin_onboarding_membership_id_user_id_key")
  @@index([state,expiresAt],map:"admin_onboarding_expiry_idx")
@@ -362,11 +362,11 @@ model ContentEntry {
  measurements Json?
  version BigInt @default(1)
  updatedBy String @map("updated_by") @db.Uuid
- updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+ updatedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
  coverId String? @map("cover_id") @db.Uuid
  actor AdminUser @relation(fields:[updatedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
  assets ContentAsset[] @relation("OwnedContentAssets")
- cover ContentAsset? @relation("ContentCover",fields:[id,coverId],references:[entryId,id],onDelete:Restrict,onUpdate:Restrict)
+ cover ContentAsset? @relation("ContentCover",fields:[id,coverId],references:[entryId,id],onDelete:Restrict,onUpdate:Restrict,map:"content_cover_bound")
  references ContentReference[]
  @@index([kind,state,sortOrder,id])
  @@map("content_entries")
@@ -401,9 +401,9 @@ model ContentAsset {
  attemptId String? @map("attempt_id") @db.Uuid
  attemptUntil DateTime? @map("attempt_until") @db.Timestamptz(6)
  deleteAfter DateTime? @map("delete_after") @db.Timestamptz(6)
- reconcileAfter DateTime @default(dbgenerated("'epoch'::timestamptz")) @map("reconcile_after") @db.Timestamptz(6)
+ reconcileAfter DateTime @default(dbgenerated("'1970-01-01 00:00:00+00'::timestamp with time zone")) @map("reconcile_after") @db.Timestamptz(6)
  claimId String? @map("claim_id") @db.Uuid
- createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+ createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
  entry ContentEntry @relation("OwnedContentAssets",fields:[entryId],references:[id],onDelete:Restrict,onUpdate:Restrict)
  covers ContentEntry[] @relation("ContentCover")
  actor AdminUser @relation(fields:[actorId],references:[id],onDelete:Restrict,onUpdate:Restrict)
@@ -425,7 +425,7 @@ model BusinessSettings {
  exchangeDays Int @default(3) @map("exchange_days")
  exchangeAnchor String @default("unresolved") @map("exchange_anchor")
  updatedBy String? @map("updated_by") @db.Uuid
- updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+ updatedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
  actor AdminUser? @relation(fields:[updatedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
  @@map("business_settings")
 }
@@ -440,7 +440,7 @@ model Offer {
  active Boolean @default(false)
  version BigInt @default(1)
  updatedBy String @map("updated_by") @db.Uuid
- updatedAt DateTime @default(now()) @map("updated_at") @db.Timestamptz(6)
+ updatedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
  actor AdminUser @relation(fields:[updatedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
  @@index([id,active])
  @@map("offers")
@@ -572,7 +572,7 @@ model MediaAsset {
  readyAt DateTime? @map("ready_at") @db.Timestamptz(6)
  uploadAttemptId String? @map("upload_attempt_id") @db.Uuid
  uploadAttemptExpiresAt DateTime? @map("upload_attempt_expires_at") @db.Timestamptz(6)
- reconcileAfter DateTime @default(dbgenerated("'epoch'::timestamptz")) @map("reconcile_after") @db.Timestamptz(6)
+ reconcileAfter DateTime @default(dbgenerated("'1970-01-01 00:00:00+00'::timestamp with time zone")) @map("reconcile_after") @db.Timestamptz(6)
  reconcileClaimId String? @map("reconcile_claim_id") @db.Uuid
  storedHash String @map("stored_hash") @db.VarChar(64)
  requestFingerprint String @map("request_fingerprint") @db.VarChar(64)

@@ -1,3 +1,4 @@
+import { verifyG3Schema } from "./verify-g3-schema";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
@@ -65,13 +66,51 @@ async function verify(){
    const third=launch(process.env.MEDIA_S3_ENDPOINT!);assert.equal(await new Promise<number|null>(r=>third.once("exit",r)),0);assert.equal((await prisma.contentAsset.findUniqueOrThrow({where:{id:retired.id}})).state,"deleted");
   }finally{if(first.exitCode===null&&!first.killed){first.kill("SIGKILL");await ended;}proxy.closeAllConnections();await new Promise<void>(r=>proxy.close(()=>r()));}
  });
+ await check("batched references preserve order, publication rules, paging and bounded reads",async()=>{
+  const second=randomUUID(),draft=await fixture();
+  await admin.query("INSERT INTO categories(id,name,slug) VALUES($1,'TEST second',$2)",[second,"test-"+second]);
+  const ids=[second,categoryId];
+  const draftStory=randomUUID();
+  assert((await saveCms(headers,make(draftStory,"0",{products:draft.id,categories:ids.join(",")}))).ok);
+  assert(!(await saveCms(headers,make(draftStory,"1",{products:draft.id,state:"published"}))).ok);
+  for(let i=0;i<51;i++){
+   const categories=(i%2?[...ids].reverse():ids).join(",");
+   assert((await saveCms(headers,make(randomUUID(),"0",{categories,order:String(i),state:"published"}))).ok);
+  }
+  const page1=await readCms(headers,["story"]);
+  assert.equal(page1.entries.length,20);
+  assert(page1.nextCursor);
+  const page2=await readCms(headers,["story"],page1.nextCursor);
+  assert.equal(new Set([...page1.entries,...page2.entries].map(x=>x.id)).size,40);
+  // Observe the real pg driver and forward each call unchanged.
+  const originalQuery=Client.prototype.query;
+  let queries=0;
+  Client.prototype.query=function(...args:unknown[]){
+   const sql=typeof args[0]==="string"?args[0]:(args[0] as {text:string}).text;
+   if(/^SELECT /i.test(sql))queries++;
+   return originalQuery.apply(this,args);
+  };
+  try{
+   const stories=await publicCms("story");
+   assert.equal(stories.length,50);
+   assert(queries>0&&queries<=8);
+   for(const [i,row] of stories.entries()){
+    assert.deepEqual(row.categories.map(c=>c.id),i%2?[...ids].reverse():ids);
+    assert.equal(row.products.length,0);
+   }
+  }finally{Client.prototype.query=originalQuery;}
+  await admin.query("UPDATE categories SET active=false WHERE id=$1",[second]);
+  assert((await publicCms("story")).every(row=>row.categories.length===1&&row.categories[0].id===categoryId));
+ });
  await check("CMS migration recreation and rollback preserve content and assets",async()=>{const snapshot=async()=>{const rows=[];for(const t of ["content_entries","content_assets","content_references"])rows.push((await admin.query("SELECT md5(coalesce(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text)::text,'[]')) hash FROM "+t+" t")).rows[0].hash);return rows;};const before=await snapshot();await admin.query("BEGIN");try{await admin.query("DROP TABLE content_entries,content_assets,content_references CASCADE; DROP FUNCTION guard_content_asset(),guard_content_cover()");await admin.query(readFileSync("prisma/migrations/20261030010000_add_content_cms/migration.sql","utf8").replace(/^BEGIN;\s*/,"").replace(/COMMIT;\s*$/,""));}finally{await admin.query("ROLLBACK");}assert.deepEqual(await snapshot(),before);});
  if(process.env.CMS_BROWSER==="1")await check("real CMS password/TOTP browser acceptance",browserFixture);
  return {status:"PASSED",cases:results};
 }
 async function check(name:string,run:()=>Promise<void>){current=name;const started=Date.now();await run();results.push({name,elapsedMs:Date.now()-started});console.log(`PASS: ${name}`);}
 async function fixture(){const id=randomUUID(),variantId=randomUUID();await admin.query("INSERT INTO products(id,category_id,name,slug,description) VALUES($1,$2,'TEST media product',$3,'TEST disposable')",[id,categoryId,`test-${id}`]);await admin.query("INSERT INTO product_variants(id,product_id,sku,size_code,size_label,color_code,color_label,price_minor) VALUES($1,$2,$3,'large','Large','gold','Gold',1000)",[variantId,id,`TEST-${variantId.toUpperCase()}`]);return {id,variantId};}
-async function seed(){await admin.connect();await monitor.connect();const row=(await admin.query("SELECT current_database() db,current_setting('server_version_num') version")).rows[0];assert.equal(row.db,database);assert.equal(row.version,"180006");assert.equal((await admin.query("SELECT count(*)::int n FROM _prisma_migrations")).rows[0].n,9);
+async function seed(){await admin.connect();await monitor.connect();const row=(await admin.query("SELECT current_database() db,current_setting('server_version_num') version")).rows[0];assert.equal(row.db,database);assert.equal(row.version,"180006");
+ if(process.env.G3_SCHEMA_VERIFY==="1")await verifyG3Schema(admin);
+ else assert.equal((await admin.query("SELECT count(*)::int n FROM _prisma_migrations")).rows[0].n,9);
  userId=randomUUID();actorId=randomUUID();sessionId=randomUUID();categoryId=randomUUID();const now=new Date(),token=randomUUID(),expiresAt=new Date(Date.now()+3600000);roleId=(await admin.query("SELECT id FROM admin_roles WHERE name='OWNER'")).rows[0].id;
  await admin.query('INSERT INTO auth_users(id,name,email,"twoFactorEnabled","updatedAt") VALUES($1,\'TEST media operator\',$2,true,$3)',[userId,`${userId}@example.invalid`,now]);await admin.query("INSERT INTO admin_users(id,user_id,role_id,active) VALUES($1,$2,$3,true)",[actorId,userId,roleId]);await admin.query('INSERT INTO auth_sessions(id,"userId",token,"createdAt","updatedAt","expiresAt",mfa_verified_at) VALUES($1,$2,$3,$4,$4,$5,$4)',[sessionId,userId,token,now,expiresAt]);await admin.query('INSERT INTO auth_two_factors(id,secret,"backupCodes","userId",verified) VALUES($1,\'TEST ONLY\',\'[]\',$2,true)',[randomUUID(),userId]);
  Reflect.set(auth.api,"getSession",async(args:{query:unknown})=>{assert.deepEqual(args.query,{disableCookieCache:true,disableRefresh:true});return signedIn?{user:{id:userId},session:{id:sessionId,userId,token,createdAt:now,expiresAt}}:null;});await admin.query("INSERT INTO categories(id,name,slug) VALUES($1,'TEST media category',$2)",[categoryId,`test-${run}`]);png=await sharp({create:{width:40,height:30,channels:4,background:"#235634"}}).png().toBuffer();}

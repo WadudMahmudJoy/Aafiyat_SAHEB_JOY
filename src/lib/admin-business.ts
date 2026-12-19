@@ -4,7 +4,7 @@ import { prisma } from "./prisma";
 import { auth } from "./auth";
 import { getAdminDashboard } from "./admin-dashboard";
 import { requireAdminPermission } from "./admin-authorization";
-import { BusinessInputError,strictBusinessFields,minorUnits,plainText,boundedInteger,booleanText,utcInstant } from "./business-rules";
+import { BusinessInputError,strictBusinessFields,minorUnits,parseOfferValue,plainText,boundedInteger,booleanText,utcInstant } from "./business-rules";
 import { storageConfigured } from "./media-storage";
 type Settings={version:bigint;free_shipping_threshold_minor:bigint;low_stock_threshold:number|null;consent_visible:boolean;consent_notice:string;consent_version:number;exchange_days:number;exchange_anchor:string;reviews_enabled:boolean};
 type OfferRow={id:string;name:string;coupon_code:string|null;kind:string;value:bigint;starts_at:Date;ends_at:Date;active:boolean;version:bigint};
@@ -34,20 +34,37 @@ export async function writeBusiness(headers:Headers,mode:"settings"|"offers",for
    const v=strictBusinessFields(form,["version","threshold","lowStock","consentVisible","consentNotice"]);
    const version=revision(v.version),threshold=minorUnits(v.threshold),low=v.lowStock===""?null:boundedInteger(v.lowStock),visible=booleanText(v.consentVisible),notice=plainText(v.consentNotice,1000);
    if(visible&&!notice)throw new BusinessInputError();
-   await prisma.$transaction(async tx=>{
+   const saved=await prisma.$transaction(async tx=>{
     await tx.$executeRaw`SET LOCAL lock_timeout='2s'`;
     const [old]=await tx.$queryRaw<Settings[]>`SELECT * FROM business_settings WHERE id=true FOR UPDATE`;
     if(!old||old.version!==version)throw new Conflict();
     const noticeVersion=old.consent_version+(old.consent_notice===notice?0:1);
+    const changed:string[]=[];
+    const changes:Record<string,{before:string|number|boolean|null;after:string|number|boolean|null}>={};
+    if(old.free_shipping_threshold_minor!==threshold){
+     changed.push("shipping");
+     changes.thresholdMinor={before:String(old.free_shipping_threshold_minor),after:String(threshold)};
+    }
+    if(old.low_stock_threshold!==low){
+     changed.push("lowStock");
+     changes.lowStock={before:old.low_stock_threshold,after:low};
+    }
+    // Record wording revisions without copying free-form notice text into the log.
+    if(old.consent_visible!==visible)changes.consentVisible={before:old.consent_visible,after:visible};
+    if(old.consent_version!==noticeVersion)changes.noticeVersion={before:old.consent_version,after:noticeVersion};
+    if(changes.consentVisible||changes.noticeVersion)changed.push("consent");
+    if(!changed.length)return false;
     await tx.$executeRaw`UPDATE business_settings SET free_shipping_threshold_minor=${threshold},low_stock_threshold=${low},consent_visible=${visible},consent_notice=${notice},consent_version=${noticeVersion},version=version+1,updated_by=${actor.adminUserId}::uuid,updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=true`;
-    await tx.auditLog.create({data:{actorId:actor.adminUserId,action:"settings.update",entityId:"business_settings",summary:{version:(version+BigInt(1)).toString(),noticeVersion,changed:["shipping","lowStock","consent"]}}});
+    await tx.auditLog.create({data:{actorId:actor.adminUserId,action:"settings.update",entityId:"business_settings",summary:{version:(version+BigInt(1)).toString(),noticeVersion,changed,changes}}});
+    return true;
    },{maxWait:5000,timeout:10000});
+   if(!saved)return {ok:true,message:"No settings changed."};
   }else{
    const v=strictBusinessFields(form,["id","version","name","coupon","kind","value","startsAt","endsAt","active"]);
    const id=uuid(v.id),version=v.version==="0"?BigInt(0):revision(v.version),name=plainText(v.name,120,true),coupon=plainText(v.coupon,40).toUpperCase()||null,active=booleanText(v.active);
-   if(coupon&&!/^[A-Z0-9][A-Z0-9_-]{0,39}$/.test(coupon)||!["fixed","percentage"].includes(v.kind))throw new BusinessInputError();
+   if(coupon&&!/^[A-Z0-9][A-Z0-9_-]{0,39}$/.test(coupon))throw new BusinessInputError();
    // percentage is entered in percentage points; 12.34% becomes 1234 basis points.
-   const value=minorUnits(v.value);if(value<=BigInt(0)||v.kind==="percentage"&&value>BigInt(10000))throw new BusinessInputError();
+   const value=parseOfferValue(v.kind,v.value);
    const start=utcInstant(v.startsAt),end=utcInstant(v.endsAt);if(start>=end)throw new BusinessInputError();
    await prisma.$transaction(async tx=>{
     await tx.$executeRaw`SET LOCAL lock_timeout='2s'`;
@@ -59,4 +76,4 @@ export async function writeBusiness(headers:Headers,mode:"settings"|"offers",for
   return {ok:true,message:"Saved. Reload current data before another change."};
  }catch(e){if(e instanceof Conflict)return {ok:false,message:"This record changed. Reload before saving."};if(e instanceof BusinessInputError)return {ok:false,message:"Check the supplied fields, amounts and UTC schedule."};return {ok:false,message:"Save was not confirmed. Check access, duplicate identifiers and current data before retrying."};}
 }
-export function previewOffer(subtotal:bigint,kind:string,value:bigint){if(subtotal<BigInt(0)||subtotal>BigInt("9223372036854775807")||value<=BigInt(0)||value>BigInt("9223372036854775807")||!["fixed","percentage"].includes(kind)||kind==="percentage"&&value>BigInt(10000))throw new BusinessInputError();const d=kind==="fixed"?value:subtotal*value/BigInt(10000);return d>subtotal?subtotal:d;}
+export { offerPreview as previewOffer } from "./business-rules";

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { minorUnits,freeShippingEligible,publicStockStatus,plainText,internalDestination,strictBusinessFields,offerPreview,withinOfferSchedule,INITIAL_BUSINESS_POLICY } from "../src/lib/business-rules";
+import { minorUnits,freeShippingEligible,publicStockStatus,plainText,internalDestination,strictBusinessFields,parseOfferValue,offerPreview,withinOfferSchedule,INITIAL_BUSINESS_POLICY } from "../src/lib/business-rules";
 let passed=0;
 function check(name:string,run:()=>void){run();passed++;console.log("PASS: "+name);}
 check("strict greater-than shipping boundary and configurable exact threshold",()=>{
@@ -32,12 +32,28 @@ check("form allowlist preserves repeated-field and actor-injection rejection",()
   f.append("name","another");assert.throws(()=>strictBusinessFields(f,["name"]));f.delete("name");f.set("actorId","forged");assert.throws(()=>strictBusinessFields(f,["name"]));
 });
 check("offer preview uses checked integer arithmetic and caps at subtotal",()=>{
-  assert.equal(offerPreview(BigInt(999),"percentage",BigInt(10)),BigInt(99));
-  assert.equal(offerPreview(BigInt(100),"fixed",BigInt(200)),BigInt(100));
-  assert.throws(()=>offerPreview(BigInt(100),"percentage",BigInt(101)));
+  for(const [input,bps] of [["0.01",1],["1",100],["12.34",1234],["100.00",10000]] as const){
+    const stored=parseOfferValue("percentage",input);
+    assert.equal(stored,BigInt(bps));
+    assert.equal(offerPreview(BigInt(10000),"percentage",stored),stored);
+  }
+  assert.equal(offerPreview(BigInt(999),"percentage",BigInt(1000)),BigInt(99));
+  assert.equal(offerPreview(BigInt(1),"percentage",BigInt(9999)),BigInt(0));
+  assert.equal(offerPreview(BigInt(0),"percentage",BigInt(1)),BigInt(0));
+  const max=BigInt("9223372036854775807");
+  assert.equal(offerPreview(max,"percentage",BigInt(10000)),max);
+  assert.equal(offerPreview(max,"percentage",BigInt(5000)),BigInt("4611686018427387903"));
+  assert.equal(offerPreview(BigInt(100),"fixed",parseOfferValue("fixed","2")),BigInt(100));
+  for(const input of ["0","-1","1.001","100.01","1e2",""])assert.throws(()=>parseOfferValue("percentage",input));
+  for(const value of [0,-1,10001])assert.throws(()=>offerPreview(BigInt(100),"percentage",BigInt(value)));
+  assert.throws(()=>offerPreview(max+BigInt(1),"fixed",BigInt(1)));
+  assert.throws(()=>parseOfferValue("other","1"));
+  const gross=BigInt(1000001);
+  assert(freeShippingEligible(gross-offerPreview(gross,"percentage",BigInt(5000)),BigInt(500000)));
 });
 check("offer schedule includes start and excludes end",()=>{
-  const s="2026-10-30T00:00:00.000Z",e="2026-10-31T00:00:00.000Z";
+  const s="2026-10-30T00:00:00.789Z",e="2026-10-31T00:00:00.789Z";
+  assert(!withinOfferSchedule("2026-10-30T00:00:00.788Z",s,e));
   assert(withinOfferSchedule(s,s,e));assert(!withinOfferSchedule(e,s,e));assert.throws(()=>withinOfferSchedule(s,e,s));
 });
 check("consent, exchange anchor and reviews remain inactive or unresolved",()=>{

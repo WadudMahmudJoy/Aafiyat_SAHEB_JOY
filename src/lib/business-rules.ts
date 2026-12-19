@@ -54,12 +54,21 @@ export function utcInstant(value:unknown):string {
   if(typeof value!=="string"||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value))return invalid();
   const date=new Date(value);if(!Number.isFinite(date.getTime())||date.toISOString()!==value)return invalid();return value;
 }
-export function offerPreview(subtotalMinor:bigint,kind:"percentage"|"fixed",value:bigint):bigint {
-  if(subtotalMinor<BigInt(0)||subtotalMinor>MAX_MINOR||value<=BigInt(0)||value>MAX_MINOR)return invalid();
-  if(kind!=="percentage"&&kind!=="fixed")return invalid();
-  if(kind==="percentage"&&value>BigInt(100))return invalid();
-  const discount=kind==="percentage"?subtotalMinor*value/BigInt(100):value;
-  return discount>subtotalMinor?subtotalMinor:discount;
+// Percent input has two decimal places like BDT. Persist basis points or poisha.
+const FULL_RATE=BigInt(10_000);
+function validateOffer(kind:unknown,value:bigint) {
+  if((kind!=="percentage"&&kind!=="fixed")||typeof value!=="bigint"||
+     value<=BigInt(0)||value>MAX_MINOR||(kind==="percentage"&&value>FULL_RATE))return invalid();
+  return value;
+}
+export function parseOfferValue(kind:unknown,input:unknown) {
+  return validateOffer(kind,minorUnits(input));
+}
+// Apply once to the eligible gross. Nonnegative integer division floors to poisha.
+export function offerPreview(subtotalMinor:bigint,kind:unknown,value:bigint):bigint {
+  if(typeof subtotalMinor!=="bigint"||subtotalMinor<BigInt(0)||subtotalMinor>MAX_MINOR)return invalid();
+  validateOffer(kind,value);
+  return kind==="percentage"?subtotalMinor*value/FULL_RATE:value>subtotalMinor?subtotalMinor:value;
 }
 export function withinOfferSchedule(now:string,start:string,end:string):boolean {
   const n=utcInstant(now),s=utcInstant(start),e=utcInstant(end);

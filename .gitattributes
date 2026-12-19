@@ -1,4 +1,9 @@
 # Preserve the reviewed Prisma checksum across Windows and Unix checkouts.
+prisma/migrations/20261009000000_init_catalog_inventory/migration.sql text eol=lf
+prisma/migrations/20261009010000_add_better_auth_foundation/migration.sql text eol=lf
+prisma/migrations/20261009020000_add_admin_authorization/migration.sql text eol=lf
+prisma/migrations/20261009030000_add_session_mfa_proof/migration.sql text eol=lf
+prisma/migrations/20261019000000_add_stock_movement_ledger/migration.sql text eol=lf
 prisma/migrations/20261028000000_add_orders_customers/migration.sql text eol=lf
 prisma/migrations/20261029000000_add_product_media_lifecycle/migration.sql text eol=lf
 prisma/migrations/20261030000000_add_business_settings_offers/migration.sql text eol=lf

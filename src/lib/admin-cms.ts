@@ -19,13 +19,30 @@ export async function readCms(headers:Headers,kinds:CmsKind[],cursor?:string){
  const [schema]=await prisma.$queryRaw<{available:boolean}[]>`SELECT to_regclass('public.content_entries') IS NOT NULL AS available`;
  if(!schema.available)return {dashboard,available:false,entries:[],nextCursor:null,products:[],categories:[],storage:storageConfigured()};
  const rows=await prisma.contentEntry.findMany({where:{kind:{in:kinds},...(after?{id:{gt:after}}:{})},orderBy:{id:"asc"},take:21,select});
- const products=await prisma.product.findMany({where:{lifecycle:"active",archivedAt:null,category:{active:true},variants:{some:{active:true,archivedAt:null,priceMinor:{gt:BigInt(0)},currency:"BDT"}},gallery:{some:{asset:{state:"ready"}}}},orderBy:{id:"asc"},take:100,select:{id:true,name:true}});
- const categories=await prisma.category.findMany({where:{active:true},orderBy:[{sortOrder:"asc"},{id:"asc"}],take:100,select:{id:true,name:true}});
+ const [products,categories]=await Promise.all([
+  prisma.product.findMany({where:{lifecycle:"active",archivedAt:null,category:{active:true},variants:{some:{active:true,archivedAt:null,priceMinor:{gt:BigInt(0)},currency:"BDT"}},gallery:{some:{asset:{state:"ready"}}}},orderBy:{id:"asc"},take:100,select:{id:true,name:true}}),
+  prisma.category.findMany({where:{active:true},orderBy:[{sortOrder:"asc"},{id:"asc"}],take:100,select:{id:true,name:true}})
+ ]);
  return {dashboard,available:true,entries:rows.slice(0,20).map(r=>({...r,version:r.version.toString()})),nextCursor:rows.length>20?rows[19].id:null,products,categories,storage:storageConfigured()};
 }
 async function checkReferences(tx:Tx,products:string[],categories:string[],published:boolean){
- for(const id of [...products].sort()){const [p]=await tx.$queryRaw<{eligible:boolean}[]>`SELECT (p.lifecycle='active' AND p.archived_at IS NULL AND c.active AND EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id AND v.active AND v.archived_at IS NULL AND v.currency='BDT' AND v.price_minor>0) AND EXISTS(SELECT 1 FROM product_media m JOIN media_assets a ON a.id=m.asset_id WHERE m.product_id=p.id AND a.state='ready')) AS eligible FROM products p JOIN categories c ON c.id=p.category_id WHERE p.id=${id}::uuid FOR SHARE OF p,c`;if(!p||published&&!p.eligible)throw new BusinessInputError();}
- for(const id of [...categories].sort()){const [c]=await tx.$queryRaw<{active:boolean}[]>`SELECT active FROM categories WHERE id=${id}::uuid FOR SHARE`;if(!c||published&&!c.active)throw new BusinessInputError();}
+ // Lock in stable product then category order, independent of editorial order.
+ if(products.length){
+  const rows=await tx.$queryRaw<{eligible:boolean}[]>`
+   SELECT (p.lifecycle='active' AND p.archived_at IS NULL AND c.active
+    AND EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id AND v.active AND v.archived_at IS NULL AND v.currency='BDT' AND v.price_minor>0)
+    AND EXISTS(SELECT 1 FROM product_media m JOIN media_assets a ON a.id=m.asset_id WHERE m.product_id=p.id AND a.state='ready')) AS eligible
+   FROM products p JOIN categories c ON c.id=p.category_id
+   WHERE p.id IN (${Prisma.join(products.map(id=>Prisma.sql`${id}::uuid`))})
+   ORDER BY p.id FOR SHARE OF p,c`;
+  if(rows.length!==products.length||published&&rows.some(p=>!p.eligible))throw new BusinessInputError();
+ }
+ if(categories.length){
+  const rows=await tx.$queryRaw<{active:boolean}[]>`
+   SELECT active FROM categories WHERE id IN (${Prisma.join(categories.map(id=>Prisma.sql`${id}::uuid`))})
+   ORDER BY id FOR SHARE`;
+  if(rows.length!==categories.length||published&&rows.some(c=>!c.active))throw new BusinessInputError();
+ }
 }
 export async function saveCms(headers:Headers,form:FormData){
  try{const actor=await writer(headers),v=cmsInput(form);
@@ -40,8 +57,11 @@ export async function saveCms(headers:Headers,form:FormData){
   if(old)await tx.contentEntry.update({where:{id:v.id},data:{...data,version:{increment:1},updatedAt:new Date()}});
   else await tx.contentEntry.create({data:{id:v.id,...data}});
   await tx.contentReference.deleteMany({where:{entryId:v.id}});
-  for(const [i,id]of v.products.entries())await tx.contentReference.create({data:{entryId:v.id,productId:id,sortOrder:i}});
-  for(const [i,id]of v.categories.entries())await tx.contentReference.create({data:{entryId:v.id,categoryId:id,sortOrder:v.products.length+i}});
+  const references=[
+   ...v.products.map((productId,sortOrder)=>({entryId:v.id,productId,sortOrder})),
+   ...v.categories.map((categoryId,i)=>({entryId:v.id,categoryId,sortOrder:v.products.length+i})),
+  ];
+  if(references.length)await tx.contentReference.createMany({data:references});
   await tx.auditLog.create({data:{actorId:actor.adminUserId,action:"content.save",entityId:v.id,summary:{kind:v.kind,state:v.state,version:(v.version+BigInt(1)).toString()}}});
  });return {ok:true,message:"Content saved. Reload current data before another operation."};
  }catch(e){return {ok:false,message:e instanceof Conflict?"This content changed. Reload before saving.":e instanceof BusinessInputError?"Check text, references, image requirements and measurements.":"Content save was not confirmed. Check access, identifiers and current data."};}
@@ -74,13 +94,29 @@ export async function uploadCms(headers:Headers,form:FormData){
 export async function publicCms(kind:CmsKind,slug?:string){
  const [schema]=await prisma.$queryRaw<{available:boolean}[]>`SELECT to_regclass('public.content_entries') IS NOT NULL AS available`;if(!schema.available)return [];
  const rows=await prisma.contentEntry.findMany({where:{kind,state:"published",visible:true,...(slug?{slug}:{})},orderBy:[{sortOrder:"asc"},{id:"asc"}],take:50,select});
- const output=[];
- for(const r of rows){
-  const products=await prisma.product.findMany({where:{id:{in:r.references.flatMap(x=>x.productId?[x.productId]:[])},lifecycle:"active",archivedAt:null,category:{active:true},gallery:{some:{asset:{state:"ready"}}},variants:{some:{active:true,archivedAt:null,priceMinor:{gt:BigInt(0)},currency:"BDT"}}},select:{id:true,slug:true,name:true}});
-  const categories=await prisma.category.findMany({where:{id:{in:r.references.flatMap(x=>x.categoryId?[x.categoryId]:[])},active:true},select:{id:true,slug:true,name:true}});
-  if(["hero","banner"].includes(r.kind)&&r.cover?.state!=="ready")continue;
-  output.push({slug:r.slug,title:r.title,subtitle:r.subtitle,body:r.body,ctaLabel:r.ctaLabel,ctaUrl:r.ctaUrl,seoTitle:r.seoTitle,seoDescription:r.seoDescription,measurements:r.measurements,image:r.cover?.state==="ready"?"/api/content-media/"+r.coverId:null,products:r.references.flatMap(x=>products.filter(p=>p.id===x.productId)),categories:r.references.flatMap(x=>categories.filter(c=>c.id===x.categoryId))});
- }return output;
+ const visible=rows.filter(r=>!["hero","banner"].includes(r.kind)||r.cover?.state==="ready");
+ const refs=visible.flatMap(row=>row.references);
+ const productIds=[...new Set(refs.flatMap(x=>x.productId?[x.productId]:[]))];
+ const categoryIds=[...new Set(refs.flatMap(x=>x.categoryId?[x.categoryId]:[]))];
+ const fields={id:true,slug:true,name:true} as const;
+ const [products,categories]=await Promise.all([
+  productIds.length?prisma.product.findMany({
+   where:{id:{in:productIds},lifecycle:"active",archivedAt:null,category:{active:true},
+    gallery:{some:{asset:{state:"ready"}}},
+    variants:{some:{active:true,archivedAt:null,priceMinor:{gt:BigInt(0)},currency:"BDT"}}},
+   select:fields,
+  }):[],
+  categoryIds.length?prisma.category.findMany({where:{id:{in:categoryIds},active:true},select:fields}):[],
+ ]);
+ const byProduct=new Map(products.map(p=>[p.id,p]));
+ const byCategory=new Map(categories.map(c=>[c.id,c]));
+ return visible.map(r=>({
+  slug:r.slug,title:r.title,subtitle:r.subtitle,body:r.body,ctaLabel:r.ctaLabel,ctaUrl:r.ctaUrl,
+  seoTitle:r.seoTitle,seoDescription:r.seoDescription,measurements:r.measurements,
+  image:r.cover?.state==="ready"?"/api/content-media/"+r.coverId:null,
+  products:r.references.flatMap(x=>x.productId?byProduct.get(x.productId)??[]:[]),
+  categories:r.references.flatMap(x=>x.categoryId?byCategory.get(x.categoryId)??[]:[]),
+ }));
 }
 export async function cmsImage(request:Request,id:string,privatePreview:boolean){try{
  if(privatePreview)await requireAdminPermission("content:manage",request.headers);

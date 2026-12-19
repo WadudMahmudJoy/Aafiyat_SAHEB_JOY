@@ -12,8 +12,8 @@ function OfferFields({offer}:{offer?:Data["offers"][number]}){return <>
  <label>Coupon code (optional)<input name="coupon" maxLength={40} defaultValue={offer?.coupon_code??""}/></label>
  <label>Discount type<select name="kind" defaultValue={offer?.kind??"fixed"}><option value="fixed">Fixed BDT</option><option value="percentage">Percentage</option></select></label>
  <label>Discount value (BDT or percent)<input name="value" inputMode="decimal" required defaultValue={offer?money(offer.value):""}/></label>
- <label>Start (UTC)<input name="startsAt" type="datetime-local" step="1" required defaultValue={offer?.starts_at.slice(0,19)}/></label>
- <label>End (UTC; exclusive)<input name="endsAt" type="datetime-local" step="1" required defaultValue={offer?.ends_at.slice(0,19)}/></label>
+ <label>Start (UTC)<input name="startsAt" type="datetime-local" step="0.001" required defaultValue={offer?.starts_at.slice(0,-1)}/></label>
+ <label>End (UTC; exclusive)<input name="endsAt" type="datetime-local" step="0.001" required defaultValue={offer?.ends_at.slice(0,-1)}/></label>
  <label>Administrative status<select name="active" defaultValue={String(offer?.active??false)}><option value="false">Inactive / draft</option><option value="true">Active configuration</option></select></label></>;}
 export default function BusinessView({data,mode}:{data:Data;mode:"settings"|"offers"}){
  if(!data.available)return <section className={styles.empty}><h1>{mode==="settings"?"Business settings":"Marketing offers"}</h1><p>This module awaits separately authorized database migration deployment. No save is available.</p></section>;
