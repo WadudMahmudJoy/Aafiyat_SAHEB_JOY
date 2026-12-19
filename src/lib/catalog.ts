@@ -71,9 +71,14 @@ export async function getPublicCategories(): Promise<PublicCategory[]> {
 }
 
 export async function getPublicProducts(
-  options: { categorySlug?: string; cursor?: string; limit?: number } = {},
+  options: { categorySlug?: string; cursor?: string; limit?: number; search?: string; newest?: boolean } = {},
 ): Promise<{ items: PublicProductSummary[]; nextCursor: string | null }> {
   const limit = options.limit ?? 20;
+  const search = options.search?.trim();
+  if (search && search.length > 80) throw new RangeError("Search is too long.");
+  const match = { contains: search?.replace(/[\\%_]/g, "\\$&"), mode: "insensitive" as const };
+  // The home preview is a first page only. Catalogue cursors remain UUID ordered.
+  if (options.newest && options.cursor) throw new TypeError("Invalid preview cursor.");
   if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
     throw new RangeError("Catalog page size must be an integer from 1 to 50.");
   }
@@ -90,6 +95,7 @@ export async function getPublicProducts(
   const rows = await prisma.product.findMany({
     where: {
       ...publicProductWhere,
+      ...(search ? { OR: [{ name: match }, { category: { name: match } }] } : {}),
       ...(options.cursor === undefined ? {} : { id: { gt: options.cursor } }),
       category: {
         active: true,
@@ -97,8 +103,8 @@ export async function getPublicProducts(
       },
     },
     // Immutable UUID ordering avoids timestamp precision and deleted-anchor problems.
-    orderBy: { id: "asc" },
-    take: limit + 1,
+    orderBy: options.newest ? [{ createdAt: "desc" }, { id: "desc" }] : { id: "asc" },
+    take: options.newest ? limit : limit + 1,
     select: summarySelect,
   });
   const visible = rows.slice(0, limit);
