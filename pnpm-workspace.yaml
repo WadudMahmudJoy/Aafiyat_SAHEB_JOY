@@ -9,3 +9,7 @@ allowBuilds:
   esbuild: true
   prisma: true
   unrs-resolver: true
+
+# Prisma 7.10.1 pins Effect below the TemplateLiteral security fix.
+overrides:
+  "@prisma/config@7.10.1>effect": "3.22.1"

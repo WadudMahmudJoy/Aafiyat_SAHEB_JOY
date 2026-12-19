@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID,randomBytes,createHmac,createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { readFileSync,writeFileSync,existsSync,unlinkSync,rmSync,lstatSync } from "node:fs";
 import { resolve,sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -56,6 +58,92 @@ async function makeRaw(invitedBy:string,email=newEmail(),expired=false,ttl=17280
 }
 async function forceDue(id:string){await admin.query("UPDATE admin_invitations SET next_attempt_at=clock_timestamp()-interval '1 second',version=version+1 WHERE id=$1",[id]);}
 
+async function verifyWorker(invitedBy: string, actor: Headers, endpoint: string) {
+  const dir = mkdtempSync(resolve(tmpdir(), "invitation-worker-"));
+  const file = resolve(dir, ".env");
+  async function run(expected: string[], overrides: Record<string, string> = {}) {
+    const env = { ...process.env, DOTENV_PATH: file, ADMIN_INVITATION_ENCRYPTION_KEY: key, ...overrides };
+    const child = spawn(process.execPath, ["--conditions=react-server", "--import", "tsx", "scripts/deliver-admin-invitations.ts"],
+      { env, windowsHide: true, timeout: 30_000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    child.stdout.on("data", chunk => { output += chunk; });
+    child.stderr.on("data", chunk => { output += chunk; });
+    const code = await new Promise<number | null>((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    // Never echo unexpected output, even on assertion failure.
+    const lines = output.trim().split(/\r?\n/);
+    assert(lines.every(line => /^Invitation delivery: (idle|delivered|failed|unavailable|unconfigured)$/.test(line)));
+    const statuses = lines.map(line => line.slice("Invitation delivery: ".length));
+    assert.equal(code, statuses.some(s => ["failed", "unavailable", "unconfigured"].includes(s)) ? 1 : 0);
+    if (expected.length) assert.deepEqual(statuses, expected);
+    return statuses;
+  }
+  try {
+    writeFileSync(file, `ADMIN_INVITATION_DELIVERY=local-sink\nADMIN_INVITATION_MAIL_SINK_URL=${endpoint}\n`, { mode: 0o600 });
+    await check("worker rejects unsafe configuration and reports startup failures without credentials", async () => {
+      const before = deliveries;
+      await run(["unavailable"], { DATABASE_URL: "" });
+      await run(["unavailable"], { ADMIN_INVITATION_ENCRYPTION_KEY: "invalid" });
+      await run(["unavailable"], { ADMIN_INVITATION_MAIL_SINK_URL: "https://example.invalid/messages" });
+      await run(["unavailable"], { NODE_ENV: "production", BETTER_AUTH_URL: "https://localhost" });
+      await run(["unconfigured"], { ADMIN_INVITATION_DELIVERY: "disabled" });
+      await run(["idle"]);
+      assert.equal(deliveries, before);
+    });
+    await check("two CLI processes claim one encrypted job once and skip revoked and expired invitations", async () => {
+      const revoked = await makeRaw(invitedBy);
+      assert((await changeInvitation(actor, await closeForm(revoked.id))).ok);
+      const expired = await makeRaw(invitedBy, newEmail(), true);
+      const row = await makeRaw(invitedBy), before = deliveries;
+      const outcomes = await Promise.all([run([]), run([])]);
+      assert.deepEqual(outcomes.flat().sort(), ["delivered", "idle", "idle"]);
+      assert.equal(deliveries, before + 1);
+      assert.equal((await rowFor(expired.email)).state, "expired");
+      assert.equal((await rowFor(revoked.email)).state, "revoked");
+      const sent = await rowFor(row.email);
+      assert.equal(sent.attempts, 1);
+      assert.equal(sent.state, "delivered");
+      assert.equal(sent.deliveryCiphertext, null);
+      assert(sent.providerReceiptHash && sent.deliveredAt);
+      assert(inbox.get(row.id)?.text.includes(openInvitationSecret(row.deliveryCiphertext!, row.id, Buffer.from(key, "base64"))));
+    });
+    await check("CLI failure survives idle exit, respects backoff and recovers an abandoned lease", async () => {
+      const row = await makeRaw(invitedBy);
+      sinkMode = "failure";
+      await run(["failed", "idle"]);
+      const failed = await rowFor(row.email);
+      assert(failed.deliveryCiphertext === row.deliveryCiphertext && failed.nextAttemptAt > new Date());
+      assert.equal(failed.lastError, "provider_failure");
+      sinkMode = "success";
+      await run(["idle"]);
+      await forceDue(row.id);
+      await admin.query("UPDATE admin_invitations SET delivery_state='sending', attempts=2, lease_id=$1, lease_until=clock_timestamp()-interval '1 second', version=version+1 WHERE id=$2", [randomUUID(), row.id]);
+      await run(["delivered", "idle"]);
+      assert.equal((await rowFor(row.email)).attempts, 3);
+      assert(inbox.has(row.id));
+    });
+    await check("CLI stops after five failed attempts and erases the ciphertext", async () => {
+      const row = await makeRaw(invitedBy), before = deliveries;
+      sinkMode = "failure";
+      for (let i = 0; i < 5; i++) {
+        await forceDue(row.id);
+        await run(["failed", "idle"]);
+      }
+      const exhausted = await rowFor(row.email);
+      assert.equal(exhausted.attempts, 5);
+      assert.equal(exhausted.lastError, "attempts_exhausted");
+      assert.equal(exhausted.deliveryCiphertext, null);
+      await run(["idle"]);
+      assert.equal(deliveries, before + 5);
+    });
+  } finally {
+    sinkMode = "success";
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 async function verify() {
   await admin.connect();assert.equal((await admin.query("SELECT current_database() db")).rows[0].db,database);
   assert.equal((await admin.query("SELECT count(*)::int n FROM _prisma_migrations")).rows[0].n,13);
@@ -103,6 +191,7 @@ async function verify() {
   await check("disabled delivery makes no network attempt or false success",async()=>{
     const count=deliveries;assert.equal((await deliverNextInvitation()).status,"unconfigured");assert.equal(deliveries,count);const row=await prisma.adminInvitation.findFirstOrThrow({where:{state:"pending"}});assert.equal(row.attempts,0);
   });
+  await verifyWorker(owner.member, h, endpoint);
   const deliveryOwner=await identity("OWNER","TEST Delivery Owner"),deliveryJar=await login(deliveryOwner),dh=headers(deliveryJar);
   process.env.ADMIN_INVITATION_DELIVERY="local-sink";process.env.ADMIN_INVITATION_MAIL_SINK_URL=endpoint;
   await check("provider failure is persisted, bounded and never reported delivered",async()=>{
