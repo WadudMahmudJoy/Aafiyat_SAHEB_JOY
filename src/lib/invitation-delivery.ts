@@ -32,7 +32,7 @@ export async function recordInvitationDelivery(tx: Prisma.TransactionClient, row
 }
 
 // Operator worker only: no browser action, public endpoint, signup or redemption.
-// Durable bounded claims plus a final row lock prevent stale workers from sending.
+// Claim and preflight are durable before HTTP. Completion must still own the live lease.
 export async function deliverNextInvitation(): Promise<{ status: string; id?: string }> {
   try {
     const config = invitationDeliveryConfig();
@@ -55,7 +55,7 @@ export async function deliverNextInvitation(): Promise<{ status: string; id?: st
       return { id: row.id, lease };
     }, invitationTransactionOptions);
     if (!claim) return { status: config.key && config.endpoint ? "idle" : "unconfigured" };
-    return await prisma.$transaction(async tx => {
+    const dispatch = await prisma.$transaction(async tx => {
       await lockInvitationTransaction(tx);
       await tx.$queryRaw`SELECT id FROM admin_invitations WHERE id=${claim.id}::uuid FOR UPDATE`;
       const row = await tx.adminInvitation.findUniqueOrThrow({ where: { id: claim.id } });
@@ -65,14 +65,34 @@ export async function deliverNextInvitation(): Promise<{ status: string; id?: st
         if (row.expiresAt <= now) await expireInvitation(tx,row.id);
         return { status: "cancelled", id: row.id };
       }
-      let messageId: string | null = null, lastError = "encryption_unavailable";
-      try {
-        const secret = openInvitationSecret(row.deliveryCiphertext!,row.id,config.key!);
-        if (!timingSafeEqual(Buffer.from(invitationVerifier(secret),"hex"),Buffer.from(row.tokenHash,"hex"))) throw new Error("Invalid invitation material.");
-        lastError = "provider_failure";
-        messageId = await sendLocalMail(config.endpoint!, { id: row.id, to: row.email, subject: "Aafiyat staff invitation", text: `You have been invited as ${row.role}. Open the staff invitation page (/staff/accept-invitation) on Aafiyat SAHEB and enter the reference and secret below. Verify your mailbox, choose a password and set up your authenticator app. Reference: ${row.id}. Secret: ${secret}. Expires: ${row.expiresAt.toISOString()}.` });
-      } catch { /* Never log request, token, ciphertext, provider body or raw errors. */ }
-      return recordInvitationDelivery(tx,row,messageId,lastError);
+      return { row };
+    }, invitationTransactionOptions);
+    if (!dispatch.row) return { status: "cancelled", id: claim.id };
+
+    // Revocation can race the network. The provider must deduplicate by invitation ID.
+    const { row } = dispatch;
+    let messageId: string | null = null, lastError = "encryption_unavailable";
+    try {
+      const secret = openInvitationSecret(row.deliveryCiphertext!,row.id,config.key!);
+      if (!timingSafeEqual(Buffer.from(invitationVerifier(secret),"hex"),Buffer.from(row.tokenHash,"hex"))) throw new Error("Invalid invitation material.");
+      lastError = "provider_failure";
+      messageId = await sendLocalMail(config.endpoint!, { id: row.id, to: row.email, subject: "Aafiyat staff invitation", text: `You have been invited as ${row.role}. Open the staff invitation page (/staff/accept-invitation) on Aafiyat SAHEB and enter the reference and secret below. Verify your mailbox, choose a password and set up your authenticator app. Reference: ${row.id}. Secret: ${secret}. Expires: ${row.expiresAt.toISOString()}.` });
+    } catch { /* Never log request, token, ciphertext, provider body or raw errors. */ }
+    return await prisma.$transaction(async tx => {
+      await lockInvitationTransaction(tx);
+      await tx.$queryRaw`SELECT id FROM admin_invitations WHERE id=${claim.id}::uuid FOR UPDATE`;
+      const current = await tx.adminInvitation.findUniqueOrThrow({ where: { id: claim.id } });
+      const now = await invitationNow(tx);
+      if (current.state !== "pending" || current.deliveryState !== "sending" ||
+          current.leaseId !== claim.lease || !current.leaseUntil || current.leaseUntil <= now) {
+        // Preserve the terminal state or newer claim, even on provider acceptance.
+        await tx.auditLog.create({ data: {
+          actorId: row.invitedBy, action: "invitation.delivery", entityId: row.id,
+          summary: { kind: "worker", state: messageId ? "accepted_stale" : "unconfirmed_stale", attempts: row.attempts },
+        } });
+        return { status: "cancelled", id: row.id };
+      }
+      return recordInvitationDelivery(tx,current,messageId,lastError);
     }, invitationTransactionOptions);
   } catch { return { status: "unavailable" }; }
 }

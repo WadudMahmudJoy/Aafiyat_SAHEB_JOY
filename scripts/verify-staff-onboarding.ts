@@ -1,3 +1,4 @@
+import { verifyG3Schema } from "./verify-g3-schema";
 import assert from "node:assert/strict";
 import { randomBytes,randomUUID,createHmac } from "node:crypto";
 import { createRequire } from "node:module";
@@ -40,11 +41,14 @@ async function check(name:string,f:()=>Promise<void>){current=name;const now=Dat
 
 const deliveryKey=randomBytes(32).toString("base64"),codeKey=randomBytes(32).toString("base64"),mailboxAccess=randomBytes(32).toString("hex");
 const inbox=new Map<string,{to:string;subject:string;text:string}>();let sinkFailure=false,mailboxOrigin="";
+let onMailboxAcceptance: (() => Promise<void>) | undefined;
 const sink=createServer(async(req,res)=>{
   if(req.method==="GET"&&req.url==="/test-mailbox"&&req.headers.authorization===`Bearer ${mailboxAccess}`){res.writeHead(200,{"content-type":"application/json","cache-control":"no-store"}).end(JSON.stringify([...inbox].map(([id,m])=>({id,...m}))));return;}
   if(req.url!=="/messages"||req.method!=="POST"){res.writeHead(404).end();return;}
   let body="";for await(const chunk of req){body+=chunk.toString();if(body.length>4096){res.writeHead(413).end();return;}}
-  if(sinkFailure){res.writeHead(503).end();return;}const value=JSON.parse(body),id=String(req.headers["idempotency-key"]);inbox.set(id,value);res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({accepted:true,messageId:"sink_"+id}));
+  if(sinkFailure){res.writeHead(503).end();return;}const value=JSON.parse(body),id=String(req.headers["idempotency-key"]);inbox.set(id,value);
+  await onMailboxAcceptance?.();
+  res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({accepted:true,messageId:"sink_"+id}));
 });
 function absorb(jar:Jar,response:Response){for(const raw of response.headers.getSetCookie()){const pair=raw.split(";",1)[0],i=pair.indexOf("=");jar.set(pair.slice(0,i),pair.slice(i+1));}}
 async function api(jar:Jar,body:Record<string,unknown>,changes?:Record<string,string|undefined>){const h=headers(jar);h.set("content-type","application/json");h.set("x-staff-onboarding","1");for(const[k,v]of Object.entries(changes??{}))if(v!==undefined)h.set(k,v);const r=await POST(new NextRequest(origin+"/api/staff/onboarding",{method:"POST",headers:h,body:JSON.stringify(body)}));absorb(jar,r);return {status:r.status,body:await r.json()};}
@@ -65,7 +69,7 @@ async function close(inv:Invite,operation="revoke"){const row=await prisma.admin
 async function historical(state:string,expired=false,destination=email(),lifetime=172800000):Promise<Invite>{const id=randomUUID(),secret=createInvitationSecret();await prisma.adminInvitation.create({data:{id,email:destination,role:"ORDER_MANAGER",invitedBy:owner.member,state,deliveryState:state==="revoked"?"cancelled":"delivered",tokenHash:invitationVerifier(secret),createdAt:new Date(Date.now()-172800000),expiresAt:new Date(Date.now()+(expired?-1000:lifetime)),...(state==="consumed"?{consumedAt:new Date(),consumedUserId:owner.id}:{}),...(state==="revoked"?{revokedAt:new Date(),revokedBy:owner.member}:{deliveredAt:new Date(Date.now()-172700000),providerReceiptHash:randomBytes(32).toString("hex")})}});return{id,secret,email:destination,role:"ORDER_MANAGER"};}
 
 async function verify(){
-  await admin.connect();assert.equal((await admin.query("SELECT current_database() db")).rows[0].db,database);assert.equal((await admin.query("SELECT count(*)::int n FROM _prisma_migrations")).rows[0].n,13);
+  await admin.connect();assert.equal((await admin.query("SELECT current_database() db")).rows[0].db,database);if(process.env.G3_SCHEMA_VERIFY==="1")await verifyG3Schema(admin);else assert.equal((await admin.query("SELECT count(*)::int n FROM _prisma_migrations")).rows[0].n,13);
   await new Promise<void>(r=>sink.listen(0,"127.0.0.1",r));const address=sink.address();assert(address&&typeof address==="object");mailboxOrigin=`http://127.0.0.1:${address.port}`;
   process.env.ADMIN_INVITATION_ENCRYPTION_KEY=deliveryKey;process.env.ADMIN_INVITATION_DELIVERY="local-sink";process.env.ADMIN_INVITATION_MAIL_SINK_URL=mailboxOrigin+"/messages";process.env.STAFF_ONBOARDING_VERIFICATION_KEY=codeKey;
   const first=await invitation("MARKETING_MANAGER","staff+"+randomUUID()+"@example.invalid");let firstJar:Jar=new Map(),firstPassword="";
@@ -109,6 +113,26 @@ async function verify(){
   });
   await check("revocation during onboarding closes progress and prevents password provisioning",async()=>{
     const inv=await invitation(),r=await verified(inv);await close(inv);const p=password();assert(!(await api(r.jar,{operation:"provision",password:p,confirmation:p})).body.ok);assert(!(await status(r.jar)).ok);assert.equal((await prisma.adminOnboarding.findFirstOrThrow({where:{invitationId:inv.id}})).state,"abandoned");assert.equal(await prisma.user.count({where:{email:inv.email}}),0);
+  });
+  await check("revocation during mailbox acceptance prevents verification",async()=>{
+    const inv=await invitation(),r=await start(inv);
+    assert(r.body.ok);
+    let release!:()=>void,accepted!:()=>void;
+    const waiting=new Promise<void>(resolve=>{release=resolve;});
+    const reached=new Promise<void>(resolve=>{accepted=resolve;});
+    onMailboxAcceptance=()=>{accepted();return waiting;};
+    const sending=api(r.jar,{operation:"request_code"});
+    try {
+      await Promise.race([reached,delay(3000).then(()=>{throw Error("sink timeout");})]);
+      await close(inv);
+    } finally { release(); onMailboxAcceptance=undefined; }
+    assert(!(await sending).body.ok);
+    const code=latestCode(inv.email);
+    const challenge=await prisma.adminMailboxChallenge.findUniqueOrThrow({where:{id:code.id}});
+    assert(challenge.invalidatedAt);
+    assert.equal(challenge.consumedAt,null);
+    assert.equal(await prisma.auditLog.count({where:{entityId:challenge.onboardingId,summary:{path:["state"],equals:"accepted_stale"}}}),1);
+    assert(!(await api(r.jar,{operation:"verify",code:code.code})).body.ok);
   });
   await check("explicit invitation expiry invalidates unused challenges and onboarding capability",async()=>{
     const inv=await invitation(),r=await start(inv);assert((await api(r.jar,{operation:"request_code"})).body.ok);const code=latestCode(inv.email);await close(inv,"expire");assert(!(await api(r.jar,{operation:"verify",code:code.code})).body.ok);assert.equal((await prisma.adminMailboxChallenge.findUniqueOrThrow({where:{id:code.id}})).invalidatedAt!==null,true);assert.equal((await prisma.adminOnboarding.findFirstOrThrow({where:{invitationId:inv.id}})).state,"expired");

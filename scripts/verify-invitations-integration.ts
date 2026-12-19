@@ -1,3 +1,4 @@
+import { verifyG3Schema } from "./verify-g3-schema";
 import assert from "node:assert/strict";
 import { randomUUID,randomBytes,createHmac,createHash } from "node:crypto";
 import { createRequire } from "node:module";
@@ -36,6 +37,7 @@ async function check(name:string,f:()=>Promise<void>){current=name;const now=Dat
 
 const key = randomBytes(32).toString("base64"), knownSecrets: string[] = [];
 const inbox = new Map<string,{ to:string; subject:string; text:string }>();
+let onAcceptance: (() => Promise<void>) | undefined;
 let sinkMode = "success", deliveries = 0;
 const sink = createHttpServer(async (req,res) => {
   let raw=""; for await (const chunk of req) { raw+=chunk.toString(); if(raw.length>4096) {res.writeHead(413).end();return;} }
@@ -45,6 +47,7 @@ const sink = createHttpServer(async (req,res) => {
   if(sinkMode==="unconfirmed"){res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({accepted:false}));return;}
   assert.equal(req.url,"/messages");assert.match(id,/^[a-f0-9-]{36}$/);
   inbox.set(id,message);
+  await onAcceptance?.();
   res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({accepted:true,messageId:sinkMode==="unsafe-receipt"?String(message.text).match(/Secret: ([A-Za-z0-9_-]{43})/)![1]:"sink_"+id}));
 });
 function createForm(email:string,role="PRODUCT_MANAGER") {const f=new FormData();for(const [k,v]of Object.entries({operation:"create",email,role}))f.set(k,v);return f;}
@@ -146,7 +149,7 @@ async function verifyWorker(invitedBy: string, actor: Headers, endpoint: string)
 
 async function verify() {
   await admin.connect();assert.equal((await admin.query("SELECT current_database() db")).rows[0].db,database);
-  assert.equal((await admin.query("SELECT count(*)::int n FROM _prisma_migrations")).rows[0].n,13);
+  if(process.env.G3_SCHEMA_VERIFY==="1")await verifyG3Schema(admin);else assert.equal((await admin.query("SELECT count(*)::int n FROM _prisma_migrations")).rows[0].n,13);
   await new Promise<void>(r=>sink.listen(0,"127.0.0.1",r));const address=sink.address();assert(address&&typeof address==="object");
   const endpoint=`http://127.0.0.1:${address.port}/messages`;
   const owner=await identity("OWNER","TEST Invitation Owner"),staff=await identity("PRODUCT_MANAGER","TEST Invitation staff");
@@ -231,6 +234,24 @@ async function verify() {
     const result=await prisma.$transaction(async tx=>{await lockInvitationTransaction(tx);await tx.$queryRaw`SELECT id FROM admin_invitations WHERE id=${row.id}::uuid FOR UPDATE`;return recordInvitationDelivery(tx,row,receiptHash,"provider_failure");});
     assert.equal(result.status,"expired");const current=await prisma.adminInvitation.findUniqueOrThrow({where:{id:row.id}});assert.equal(current.state,"expired");assert.equal(current.deliveryState,"delivered");assert(current.expiredAt);assert(current.deliveredAt);assert.equal(current.providerReceiptHash,receiptHash);assert.equal(current.deliveryCiphertext,null);
     assert.equal(await prisma.auditLog.count({where:{entityId:row.id,action:"invitation.expire"}}),1);assert.equal(await prisma.auditLog.count({where:{entityId:row.id,action:"invitation.delivery",summary:{path:["state"],equals:"delivered"}}}),1);
+  });
+  await check("revocation during provider acceptance fences completion without blocking governance",async()=>{
+    const row=await makeRaw(deliveryOwner.member);
+    let release!:()=>void, accepted!:()=>void;
+    const waiting=new Promise<void>(resolve=>{release=resolve;});
+    const reached=new Promise<void>(resolve=>{accepted=resolve;});
+    onAcceptance=()=>{accepted();return waiting;};
+    const sending=deliverNextInvitation();
+    try {
+      await Promise.race([reached,delay(3000).then(()=>{throw Error("sink timeout");})]);
+      assert((await changeInvitation(dh,await closeForm(row.id))).ok);
+    } finally { release(); onAcceptance=undefined; }
+    assert.equal((await sending).status,"cancelled");
+    const closed=await prisma.adminInvitation.findUniqueOrThrow({where:{id:row.id}});
+    assert.equal(closed.state,"revoked");
+    assert.equal(closed.deliveryCiphertext,null);
+    assert.equal(closed.providerReceiptHash,null);
+    assert.equal(await prisma.auditLog.count({where:{entityId:row.id,summary:{path:["state"],equals:"accepted_stale"}}}),1);
   });
   await check("revocation and expiry prevent subsequent delivery attempts",async()=>{
     const row=await makeRaw(deliveryOwner.member);assert((await changeInvitation(dh,await closeForm(row.id))).ok);const expired=await makeRaw(deliveryOwner.member,newEmail(),true);const before=deliveries;await deliverNextInvitation();assert.equal(deliveries,before);assert.equal((await prisma.adminInvitation.findUniqueOrThrow({where:{id:expired.id}})).state,"expired");assert.equal((await prisma.adminInvitation.findUniqueOrThrow({where:{id:expired.id}})).deliveryCiphertext,null);

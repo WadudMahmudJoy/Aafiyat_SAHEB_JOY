@@ -70,15 +70,39 @@ async function requestCode(raw:string|undefined):Promise<OnboardingResult>{
     await tx.adminMailboxChallenge.updateMany({where:{onboardingId:row.id,consumedAt:null,invalidatedAt:null},data:{invalidatedAt:now}});
     const id=randomUUID();await tx.adminMailboxChallenge.create({data:{id,onboardingId:row.id,verifier:mailboxVerifier(key,row.id,id,code),createdAt:now,expiresAt:new Date(Math.min(now.getTime()+600000,row.expiresAt.getTime(),row.invitation.expiresAt.getTime()))}});
     await tx.adminOnboarding.update({where:{id:row.id},data:{state:"verifying",mailboxVerifiedAt:null,verifiedChallengeId:null,mailRequests:{increment:1},lastMailAt:now,version:{increment:1}}});await audit(tx,row.invitation.invitedBy,"onboarding.mail",row.id,"pending");
-    return {id,code,endpoint:config.endpoint,attemptId:row.id};
+    return {id,code,endpoint:config.endpoint,attemptId:row.id,actor:row.invitation.invitedBy};
   },invitationTransactionOptions);
   if("error"in claim)return claim.error!;
+  // The single-use challenge ID fences this dispatch. A later request invalidates
+  // the old challenge and creates a fresh code under the original rate limits.
+  const dispatch=await prisma.$transaction(async tx=>{
+    await lockInvitationTransaction(tx);
+    const row=await bound(tx,raw);
+    if(!row||row.id!==claim.attemptId||row.state!=="verifying")return null;
+    const challenge=await tx.adminMailboxChallenge.findUniqueOrThrow({where:{id:claim.id}});
+    if(challenge.onboardingId!==row.id||challenge.deliveryState!=="pending"||
+       challenge.invalidatedAt||challenge.consumedAt||challenge.expiresAt<=await invitationNow(tx))return null;
+    return {email:row.invitation.email,expires:challenge.expiresAt};
+  },invitationTransactionOptions);
+  if(!dispatch)return denied();
+
+  let receipt:string|null=null;
+  try {
+    receipt=await sendLocalMail(claim.endpoint,{
+      id:claim.id,to:dispatch.email,subject:"Aafiyat mailbox verification",
+      text:`Your Aafiyat mailbox verification code is ${claim.code}. Expires: ${dispatch.expires.toISOString()}. This does not activate an administrator account.`,
+    });
+  } catch { /* Unconfirmed codes cannot verify a mailbox. */ }
+
   return prisma.$transaction(async tx=>{
-    await lockInvitationTransaction(tx);const row=await bound(tx,raw);if(!row||row.id!==claim.attemptId||row.state!=="verifying")return denied();
-    const challenge=await tx.adminMailboxChallenge.findUniqueOrThrow({where:{id:claim.id}}),started=await invitationNow(tx);
-    if(challenge.deliveryState!=="pending"||challenge.invalidatedAt||challenge.consumedAt||challenge.expiresAt<=started)return denied();
-    let receipt:string|null=null;
-    try{receipt=await sendLocalMail(claim.endpoint,{id:claim.id,to:row.invitation.email,subject:"Aafiyat mailbox verification",text:`Your Aafiyat mailbox verification code is ${claim.code}. Expires: ${challenge.expiresAt.toISOString()}. This does not activate an administrator account.`});}catch{/* Never log code, request or provider payload. */}
+    await lockInvitationTransaction(tx);
+    const row=await bound(tx,raw);
+    const challenge=await tx.adminMailboxChallenge.findUniqueOrThrow({where:{id:claim.id}});
+    if(!row||row.id!==claim.attemptId||row.state!=="verifying"||challenge.onboardingId!==row.id||
+       challenge.deliveryState!=="pending"||challenge.invalidatedAt||challenge.consumedAt){
+      await audit(tx,claim.actor,"onboarding.mail",claim.attemptId,receipt?"accepted_stale":"unconfirmed_stale");
+      return denied();
+    }
     const now=await invitationNow(tx),expired=now>=challenge.expiresAt||now>=row.expiresAt||now>=row.invitation.expiresAt;
     await tx.adminMailboxChallenge.update({where:{id:claim.id},data:{deliveryState:receipt?"delivered":"failed",deliveredAt:receipt?now:null,receiptHash:receipt,invalidatedAt:!receipt||expired?now:null}});
     await audit(tx,row.invitation.invitedBy,"onboarding.mail",row.id,receipt?"delivered":"failed");
