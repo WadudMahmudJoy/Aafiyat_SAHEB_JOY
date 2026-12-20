@@ -31,7 +31,7 @@ function Header() {
           </form>
           <Links/>
         </Panel>
-        <Panel title="Account" icon="account"><p>Customer accounts aren’t available yet. You can browse the collection without signing in.</p><Link prefetch={false} href="/#categories">Browse categories</Link></Panel>
+        <Link className={s.account} href="/account/sign-in" prefetch={false} aria-label="Account"><Icon name="account"/></Link>
         <BagTrigger/>
       </div>
     </div>

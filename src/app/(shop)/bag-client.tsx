@@ -265,7 +265,8 @@ export function Checkout({ direct }: { direct?: Item }) {
   return <div className={s.grid}>
     <div className={s.guest}>
       <h2>Guest details</h2>
-      <p>No account required. Customer sign-in is coming later.</p>
+      <p>Continue as a guest. <Link className={s.text} href="/account/sign-in">Sign in</Link> or{" "}
+        <Link className={s.text} href="/account/register">Register</Link> (preview only).</p>
       <div className={s.fields}>
         <label>Full name<input autoComplete="name" required maxLength={120}/></label>
         <label>Phone number<input type="tel" autoComplete="tel" required maxLength={32}/></label>

@@ -18,7 +18,9 @@
 .logo span:after,.logo span:before{content:"";width:17px;height:1px;background:currentColor}
 .logo span:after{margin-left:-3px}
 .nav nav{font-size:14px;font-weight:600;gap:clamp(18px,2.2vw,46px)}
-.nav button,.close{justify-content:center;width:44px;height:44px}
+.account{display:grid;place-items:center}
+.account:hover{color:var(--gold)}
+.nav button,.close,.account{justify-content:center;width:44px;height:44px}
 .tools{margin-right:-10px;gap:4px}
 .menu{display:none}
 .hero,.tiles a,.collections a,.story>div:first-child{position:relative;isolation:isolate;overflow:hidden;background:#30281d;color:var(--paper)}
@@ -112,7 +114,7 @@
  .logo{font-size:33px}
  .logo span{font-size:8px;gap:5px;margin-top:3px}
  .tools{gap:0;margin-right:-5px}
- .tools button{width:36px}
+ .tools button,.account{width:36px}
  .nav .panel button{width:44px}
  .tools svg,.menu svg{width:21px}
  .menu{margin-left:-5px;margin-right:64px}
