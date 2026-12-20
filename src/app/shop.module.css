@@ -17,7 +17,7 @@
 .logo span{justify-content:center;color:#956d32;font:750 10px/1 Shop,sans-serif;letter-spacing:.37em;margin-top:4px;gap:7px}
 .logo span:after,.logo span:before{content:"";width:17px;height:1px;background:currentColor}
 .logo span:after{margin-left:-3px}
-.nav nav{font-size:14px;font-weight:600;gap:clamp(22px,2.8vw,56px)}
+.nav nav{font-size:14px;font-weight:600;gap:clamp(18px,2.2vw,46px)}
 .nav button,.close{justify-content:center;width:44px;height:44px}
 .tools{margin-right:-10px;gap:4px}
 .menu{display:none}
@@ -52,7 +52,7 @@
 .heading span{height:1px;width:60px;background:linear-gradient(to right,transparent,#b79456);position:relative;flex:none}
 .heading span:last-child{transform:rotate(180deg)}
 .heading span:after{content:"";position:absolute;right:0;top:-3px;background:#b79456;width:7px;height:7px;transform:rotate(45deg)}
-.tiles,.grid,.collections>div,.detail,.story,.footer{display:grid;gap:clamp(14px,1.55vw,32px)}
+.tiles,.collections>div,.story,.footer{display:grid;gap:clamp(14px,1.55vw,32px)}
 .tiles{grid-template-columns:repeat(5,minmax(0,1fr))}
 .tiles a{aspect-ratio: .76}
 .tiles img{width:100%;height:100%;object-fit:cover;object-position:top;position:relative;z-index:-2;transition:transform .5s}
@@ -63,12 +63,6 @@
 .catalogue{background:#f2ede3;text-align:center}
 .catalogue .heading{margin-bottom:20px}
 .catalogue>p,.story>div>p:not(.kicker){color:#615c52}
-.grid{grid-template-columns:repeat(4,minmax(0,1fr));text-align:left}
-.grid img{width:100%;aspect-ratio:4/5;object-fit:cover;margin-bottom:14px}
-.grid h3{font-size:26px;margin-top:6px}
-.detail{grid-template-columns:1fr 1fr;align-items:center;text-align:left}
-.detail img{max-height:460px;width:auto;justify-self:center}
-.detail p{margin-bottom:14px}
 .more{width:fit-content;margin:24px auto 0;gap:15px;border-bottom:1px solid #b49c6b;padding-bottom:6px}
 .collections>div{grid-template-columns:1fr 1fr}
 .collections a{min-height:clamp(320px,27vw,590px);display:flex;align-items:center;padding:6%}
@@ -136,7 +130,7 @@
  .heading{font-size:33px;gap:14px}
  .heading span{width:30px}
  .categories,.catalogue,.collections{padding-block:38px}
- .tiles,.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+ .tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
  .tiles a:last-child{grid-column:1/-1;aspect-ratio:1.65}
  .tiles a:last-child img{object-position:50% top}
  .tiles a:last-child span{inset:auto 4% 8%}
@@ -145,7 +139,7 @@
  .collections a:before{background:linear-gradient(0deg,#130b06bb,transparent)}
  .collections a>div{max-width:95%}
  .collections h3{margin:10px 0}
- .story,.detail{grid-template-columns:1fr}
+ .story{grid-template-columns:1fr}
  .story>div:first-child{min-height:260px}
  .story>div:last-child{padding:38px 7%}
  .footer{grid-template-columns:1fr 1fr;gap:20px;padding-top:40px}
