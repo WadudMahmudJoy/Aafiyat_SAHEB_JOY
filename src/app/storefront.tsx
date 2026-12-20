@@ -1,3 +1,4 @@
+import { BagProvider, BagTrigger } from "./(shop)/bag-client";
 import Link from "next/link";
 import { Icon, Panel } from "./shop-controls";
 import s from "./shop.module.css";
@@ -31,7 +32,7 @@ function Header() {
           <Links/>
         </Panel>
         <Panel title="Account" icon="account"><p>Customer accounts aren’t available yet. You can browse the collection without signing in.</p><Link prefetch={false} href="/#categories">Browse categories</Link></Panel>
-        <Panel title="Shopping bag" icon="bag"><p>Your bag is empty. Online ordering isn’t available yet.</p><Link prefetch={false} href="/#categories">Explore the collection</Link></Panel>
+        <BagTrigger/>
       </div>
     </div>
   </header>;
@@ -39,6 +40,7 @@ function Header() {
 
 export function Storefront({ children }: { children: React.ReactNode }) {
   return <div id="top" className={s.shop}>
+    <BagProvider>
     <Header/>
     <main>{children}</main>
     <footer className={s.footer}>
@@ -51,5 +53,6 @@ export function Storefront({ children }: { children: React.ReactNode }) {
       </div>
       <small>© {new Date().getFullYear()} Aafiyat SAHEB</small>
     </footer>
+    </BagProvider>
   </div>;
 }

@@ -57,8 +57,8 @@ export default async function Product({ params }: Props) {
   const frames = [...product.images].sort((a,b) => Number(b.isCover) - Number(a.isCover)).map(i => ({
     kind: "image" as const, url: i.url, alt: i.altText, option: variants.findIndex(v => v.id === i.variantId),
   }));
-  const options = variants.map(({ sizeCode, sizeLabel, colorCode, colorLabel, priceMinor, stockStatus }) =>
-    ({ sizeCode, sizeLabel, colorCode, colorLabel, priceMinor, stockStatus }));
+  const options = variants.map(({ id, sizeCode, sizeLabel, colorCode, colorLabel, priceMinor, stockStatus }) =>
+    ({ id, sizeCode, sizeLabel, colorCode, colorLabel, priceMinor, stockStatus }));
   return <section className={s.wrap}>
     <Crumbs category={category} product={name}/>
     <ProductOptions key={slug} name={name} category={category.name} description={description}

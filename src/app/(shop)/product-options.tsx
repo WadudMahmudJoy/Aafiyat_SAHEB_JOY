@@ -4,10 +4,11 @@ import Image from "next/image";
 import { useState, type ReactNode } from "react";
 import type { PublicVariant } from "@/lib/catalog";
 import { Icon, Panel } from "../shop-controls";
+import { useBag } from "./bag-client";
 import { bdt } from "./money";
 import s from "./catalogue.module.css";
 
-type Option = Pick<PublicVariant, "sizeCode" | "sizeLabel" | "colorCode" | "colorLabel" | "priceMinor" | "stockStatus">;
+type Option = Pick<PublicVariant, "id" | "sizeCode" | "sizeLabel" | "colorCode" | "colorLabel" | "priceMinor" | "stockStatus">;
 type Frame = { kind: "image"; url: string; alt: string; option: number };
 const available = (v: Option) => v.stockStatus !== "Out of Stock";
 
@@ -18,7 +19,10 @@ export function ProductOptions({ name, category, description, variants, frames, 
   const [choice, setChoice] = useState(Math.max(0, variants.findIndex(available)));
   const [photo, setPhoto] = useState(0);
   const [quantity, setQuantity] = useState(1);
+  const { change, busy, error } = useBag();
   const variant = variants[choice];
+  const disabled = busy || !available(variant);
+  const item = { id: variant.id, quantity };
   const colors = new Map(variants.map(v => [v.colorCode, v.colorLabel]));
   const sizes = new Map(variants.map(v => [v.sizeCode, v.sizeLabel]));
   const frame = frames[photo];
@@ -64,7 +68,7 @@ export function ProductOptions({ name, category, description, variants, frames, 
       <fieldset>
         <legend>Colour</legend>
         {Array.from(colors, ([code, label]) =>
-          <button key={code} aria-pressed={variant.colorCode === code} onClick={() => switchColor(code)}>{label}</button>)}
+          <button key={code} disabled={busy} aria-pressed={variant.colorCode === code} onClick={() => switchColor(code)}>{label}</button>)}
       </fieldset>
       <div className={s.size}>
         <Panel title="Size guide">{guide}</Panel>
@@ -72,7 +76,7 @@ export function ProductOptions({ name, category, description, variants, frames, 
           <legend>Size</legend>
           {Array.from(sizes, ([code, label]) => {
             const index = variants.findIndex(v => v.sizeCode === code && v.colorCode === variant.colorCode);
-            return <button key={code} disabled={index < 0} aria-pressed={choice === index}
+            return <button key={code} disabled={busy || index < 0} aria-pressed={choice === index}
               onClick={() => select(index)}>{label}</button>;
           })}
         </fieldset>
@@ -80,15 +84,19 @@ export function ProductOptions({ name, category, description, variants, frames, 
       <div className={s.quantity}>
         Quantity
         <div>
-          <button disabled={quantity <= 1} aria-label="Decrease quantity" onClick={() => setQuantity(quantity - 1)}>−</button>
+          <button disabled={busy || quantity <= 1} aria-label="Decrease quantity" onClick={() => setQuantity(quantity - 1)}>−</button>
           <output>{quantity}</output>
-          <button disabled={!available(variant) || quantity >= 99} aria-label="Increase quantity" onClick={() => setQuantity(quantity + 1)}>+</button>
+          <button disabled={disabled || quantity >= 99} aria-label="Increase quantity" onClick={async () => {
+            if (await change({ ...item, quantity: quantity + 1 }, "check")) setQuantity(quantity + 1);
+          }}>+</button>
         </div>
       </div>
       <div className={s.actions}>
-        <button disabled><Icon name="bag"/> Add to Bag</button><button disabled>Buy Now</button>
+        <button disabled={!available(variant)} aria-disabled={busy} onClick={() => change(item, "add")}><Icon name="bag"/> Add to Bag</button>
+        <button disabled={!available(variant)} aria-disabled={busy} onClick={() => change(item, "buy")}>Buy Now</button>
       </div>
-      <p className={s.notice}>Preview only. Online ordering is unavailable. Selecting a quantity does not reserve stock.</p>
+      {error && <p role="alert">{error}</p>}
+      <p className={s.notice}>Bag items do not reserve stock. Checkout is available for preview only.</p>
       {children}
     </article>
   </div>;
