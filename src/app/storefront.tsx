@@ -50,7 +50,7 @@ export function Storefront({ children }: { children: React.ReactNode }) {
       <div><h3>Discover</h3><Link prefetch={false} href="/#collections">Featured Collections</Link><Link prefetch={false} href="/#story">Our Story</Link><a href="#top">Back to top ↑</a></div>
       <div id="service"><h3>Customer Service</h3>
         <Panel title="Size & fit"><p>Check the listed size and colour combinations for each piece. For a closer fit check, compare your measurements with a similar garment laid flat.</p></Panel>
-        <Panel title="Ordering & delivery"><p>Review delivery charges and available payment methods at checkout. Online payment is unavailable.</p></Panel>
+        <Panel title="Ordering & delivery"><p>Review delivery charges and available payment methods at checkout.</p></Panel>
       </div>
       <small>© {new Date().getFullYear()} Aafiyat SAHEB</small>
     </footer>

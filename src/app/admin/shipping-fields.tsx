@@ -13,6 +13,7 @@ export function ShippingFields({ settings: s }: { settings: Settings }) {
     inside: decimal(s.inside_fee_minor), outside: decimal(s.outside_fee_minor),
     threshold: decimal(s.free_shipping_threshold_minor), freeEnabled: String(s.free_enabled),
     inclusive: String(s.inclusive), codEnabled: String(s.cod_enabled), onlineEnabled: String(s.online_enabled),
+    minutes:String(s.reservation_minutes), paymentMessage:s.payment_message,
     sample: decimal(s.free_shipping_threshold_minor),
   });
   function field(key: keyof typeof values) {
@@ -37,7 +38,9 @@ export function ShippingFields({ settings: s }: { settings: Settings }) {
     <label>Preview subtotal (BDT)<input inputMode="decimal" {...field("sample")}/></label>
     <output aria-live="polite">{preview()}</output>
     <label>Cash on delivery<select {...field("codEnabled")}><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
-    <label>Online payment preference<select {...field("onlineEnabled")}><option value="false">Disabled</option><option value="true">Enable once gateway is ready</option></select></label>
-    <p>SSLCOMMERZ is unavailable regardless of preference until secure integration.</p>
+    <label>SSLCOMMERZ<select {...field("onlineEnabled")}><option value="false">Disabled</option><option value="true">Enabled when configured</option></select></label>
+    <label>Stock hold (minutes)<input {...field("minutes")} type="number" min={15} max={60} required/></label>
+    <label>Payment availability message<input {...field("paymentMessage")} maxLength={180}/></label>
+    <p>Online payments also require a configured sandbox. Live processing is disabled.</p>
   </>;
 }

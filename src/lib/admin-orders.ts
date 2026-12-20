@@ -54,7 +54,11 @@ export async function getOrderDetail(headers: Headers, value: string, historyCur
       LEFT JOIN admin_users m ON m.id=e.actor_admin_id LEFT JOIN auth_users u ON u.id=m.user_id WHERE e.order_id=${id}::uuid
       AND (${cursor}::uuid IS NULL OR (e.created_at,e.id)<(SELECT created_at,id FROM order_events WHERE id=${cursor}::uuid AND order_id=${id}::uuid))
       ORDER BY e.created_at DESC,e.id DESC LIMIT 21`;
-    return { order, items, events: events.slice(0,20), nextCursor: events.length>20 ? events[19].id : null };
+    const payment = await tx.onlinePayment.findUnique({ where: { orderId: id }, select: {
+      reference:true, state:true, verifiedMinor:true, verifiedAt:true, reason:true, expiresAt:true,
+      events:{ orderBy:{createdAt:"desc"}, take:20, select:{createdAt:true,state:true,reason:true,id:true} },
+    } });
+    return { order, payment, items, events: events.slice(0,20), nextCursor: events.length>20 ? events[19].id : null };
   });
   return detail && { dashboard, ...detail, canAcknowledge: hasAdminPermission(dashboard.role,"orders:manage") && !!detail.order.acceptedAt && !detail.order.cancelledAt && detail.order.fulfillmentStatus!=="cancelled" && !detail.order.acknowledgedAt };
 }

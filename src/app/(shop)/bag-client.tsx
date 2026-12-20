@@ -247,13 +247,13 @@ function validateDetail(input: HTMLInputElement | HTMLTextAreaElement) {
 
 type Profile = { id: string; displayName: string; phone: string; email: string | null; addresses: { address: string; id: string }[] };
 
-function CustomerDetails({ profile, free, cod, district, choose }: { profile?: Profile; free: boolean; cod: boolean; district?: District; choose: (v?: District) => void }) {
+function CustomerDetails({ online, paying, select, profile, free, cod, district, choose }: { online: boolean; paying: boolean; select: (v:boolean)=>void; profile?: Profile; free: boolean; cod: boolean; district?: District; choose: (v?: District) => void }) {
   const street = useRef<HTMLTextAreaElement>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   function validation(name: string) {
     function check(input: HTMLInputElement | HTMLTextAreaElement, touched: boolean) {
       const message = validateDetail(input);
-      input.setCustomValidity(message);
+      if (name !== "email") input.setCustomValidity(message);
       if (touched || errors[name]) setErrors(previous => ({ ...previous, [name]: message }));
     }
     return {
@@ -273,7 +273,7 @@ function CustomerDetails({ profile, free, cod, district, choose }: { profile?: P
     <div className={s.fields}>
       <div>
         <label htmlFor="fullName">Full name</label>
-        <input {...validation("fullName")} defaultValue={profile?.displayName ?? ""} type="text" autoComplete="name" autoCapitalize="words" required maxLength={120}/>
+        <input {...validation("fullName")} defaultValue={profile?.displayName ?? ""} type="text" autoComplete="name" autoCapitalize="words" required maxLength={paying ? 50 : 120}/>
         {feedback("fullName")}
       </div>
       <div>
@@ -282,8 +282,8 @@ function CustomerDetails({ profile, free, cod, district, choose }: { profile?: P
         {feedback("phone")}
       </div>
       <div>
-        <label htmlFor="email">Email address (optional)</label>
-        <input {...validation("email")} defaultValue={profile?.email ?? ""} type="email" inputMode="email" autoComplete="email" maxLength={254}/>
+        <label htmlFor="email">Email address {paying ? "(required for online payment)" : "(optional)"}</label>
+        <input {...validation("email")} defaultValue={profile?.email ?? ""} type="email" inputMode="email" autoComplete="email" required={paying} maxLength={paying ? 50 : 254}/>
         {feedback("email")}
       </div>
       <div>
@@ -299,10 +299,15 @@ function CustomerDetails({ profile, free, cod, district, choose }: { profile?: P
           </select>
         </label>}
         <label htmlFor="address">Full delivery address</label>
-        <textarea ref={street} defaultValue={profile?.addresses[0]?.address} {...validation("address")} onChange={() => choose(undefined)} autoComplete="street-address" required rows={2} maxLength={500}
+        <textarea ref={street} defaultValue={profile?.addresses[0]?.address} {...validation("address")} onChange={() => choose(undefined)} autoComplete="street-address" required rows={2} maxLength={paying ? 100 : 500}
           placeholder="House, street, area, city or district"/>
         {feedback("address")}
       </div>
+      {paying && <>
+        <div><label htmlFor="city">Delivery city or town</label><input id="city" name="city" required maxLength={50} autoComplete="address-level2"/></div>
+        <div><label htmlFor="postcode">Bangladesh postcode</label><input id="postcode" name="postcode" required pattern="[0-9]{4}" inputMode="numeric" autoComplete="postal-code"/></div>
+        <p>SSLCOMMERZ requires your receipt email, city and postcode. Use up to 50 characters for your name and 100 for your address.</p>
+      </>}
       {!free && <div>
         <label htmlFor="district">Confirm delivery location</label>
         <select id="district" name="district" required value={district ?? ""} onChange={e => choose(e.target.value as District)}>
@@ -314,8 +319,8 @@ function CustomerDetails({ profile, free, cod, district, choose }: { profile?: P
     </div>
     <fieldset className={s.methods}>
       <legend>Payment method</legend>
-      <label><input type="radio" name="paymentMethod" value="cod" disabled={!cod} defaultChecked={cod}/>Cash on Delivery (COD){!cod && " · Unavailable"}</label>
-      <label><input type="radio" name="paymentMethod" value="sslcommerz" disabled/>Pay online — SSLCOMMERZ · Unavailable</label>
+      <label><input type="radio" name="paymentMethod" value="cod" disabled={!cod} checked={cod && !paying} onChange={()=>select(false)}/>Cash on Delivery (COD){!cod && " · Unavailable"}</label>
+      <label><input type="radio" name="paymentMethod" value="sslcommerz" disabled={!online} checked={paying} onChange={()=>select(true)}/>Pay online — SSLCOMMERZ {online ? "· Test only" : "· Unavailable"}</label>
     </fieldset>
   </div>;
 }
@@ -346,7 +351,11 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
     };
   }, [direct]);
 
-  const [confirmed, setConfirmed] = useState<{ reference: string; payable: string }>();
+  type Receipt = { reference: string; payable: string; state?: string; url?: string };
+  const [confirmed, setConfirmed] = useState<Receipt>();
+  const checkoutRouter = useRouter();
+  const [payment, setPayment] = useState<Receipt>();
+  const [online, select] = useState(false);
   const confirmation = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!confirmed) return;
@@ -378,6 +387,12 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
       if (response.ok) {
         const receipt = await response.json();
         if (!/^AS-[A-F0-9]{32}$/.test(receipt.reference) || !/^\d+$/.test(receipt.payable)) throw new Error();
+        if (receipt.state && receipt.state !== "paid") {
+          setPayment(receipt);
+          if (details && receipt.url && receipt.state === "pending") window.location.assign(receipt.url);
+          return;
+        }
+        setPayment(undefined);
         setConfirmed(receipt);
         try {
           if (JSON.parse(sessionStorage.getItem(storage) ?? "null")?.key === attempt.key) {
@@ -398,6 +413,8 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
         setMessage("Check the contact details and delivery address.");
       } else if (response.status === 409) {
         setMessage("Your selection or the delivery terms changed. Reload to review before ordering.");
+      } else if (response.status === 403) {
+        setMessage("Sign in to the original customer account to check this order.");
       } else if (response.status === 429) {
         setMessage("Too many attempts. Please wait before checking again.");
       } else throw new Error();
@@ -421,7 +438,7 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending.current || uncertain || !current?.summary?.cod || (!direct && busy)) return;
+    if (sending.current || uncertain || !current?.summary || (!direct && busy)) return;
     const data = new FormData(event.currentTarget);
     try {
       const previous = sessionStorage.getItem(storage);
@@ -431,6 +448,7 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
       };
       sessionStorage.setItem(storage, JSON.stringify(attempt));
       void send(attempt, {
+        city: data.get("city") ?? undefined, postcode: data.get("postcode") ?? undefined,
         accountId: profile?.id, name: data.get("fullName"), phone: data.get("phone"), email: data.get("email"),
         address: data.get("address"), method: data.get("paymentMethod"),
         district: data.get("district") ?? undefined, revision: current.summary.revision,
@@ -438,11 +456,29 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
     } catch { setMessage("Allow session storage and use a secure connection to place an order."); }
   }
 
+  if (payment) {
+    const waiting = payment.state === "pending";
+    const review = payment.state === "reconciliation";
+    return <section className={s.summary} role="status" style={{ overflowWrap: "anywhere" }}>
+      <h2>{waiting ? payment.url ? "Awaiting payment" : "Payment processing" :
+        review ? "Payment requires review" : "Payment " + payment.state}</h2>
+      <p>{payment.reference} · {bdt(payment.payable)}</p>
+      <p>{waiting ? "Check the result before making another payment." :
+        "Your bag has been preserved. If you were charged, contact support before trying again."}</p>
+      {message && <p>{message}</p>}
+      {waiting && payment.url && <a className={s.primary} href={payment.url}>Resume payment</a>}
+      {waiting && <button className={s.secondary} disabled={pending} onClick={recover}>Check payment</button>}
+      {!waiting && <button className={s.secondary} onClick={() => {
+        sessionStorage.removeItem(storage);
+        checkoutRouter.replace("/bag");
+      }}>Return to bag</button>}
+    </section>;
+  }
   if (confirmed) return <section ref={confirmation} tabIndex={-1} className={s.summary} role="status" aria-label="Order confirmed">
     <h2>Order confirmed</h2>
     <p>Save your order reference</p><strong style={{ overflowWrap: "anywhere", userSelect: "all" }}>{confirmed.reference}</strong>
-    <div className={s.total}>Due on delivery <strong>{bdt(confirmed.payable)}</strong></div>
-    <p>Cash on Delivery · Unpaid</p>{message && <p>{message}</p>}
+    <div className={s.total}>{confirmed.state ? "Paid" : "Due on delivery"} <strong>{bdt(confirmed.payable)}</strong></div>
+    <p>{confirmed.state ? "Payment verified · Test only" : "Cash on Delivery · Unpaid"}</p>{message && <p>{message}</p>}
     <Link href="/shop" className={s.primary}>Continue shopping</Link>
   </section>;
   const notice = message && <p role="alert">{message} <button type="button" disabled={pending} className={s.text} onClick={recover}>Check order</button></p>;
@@ -451,17 +487,21 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
   if (!current.summary || (!direct && error)) return <>{notice}<p role="alert">Unable to confirm this selection. <Link className={s.text} href={direct ? "/products" : "/bag"}>Review items</Link></p></>;
   const summary = current.summary;
   const totals = delivery(summary, district);
+  const paying = summary.online && (online || !summary.cod);
+  const outsideRange = paying && totals.payable !== null && (BigInt(totals.payable)<BigInt(1000) || BigInt(totals.payable)>BigInt(50000000));
   return <form method="post" onSubmit={submit} className={s.grid}>
-    <CustomerDetails profile={profile} key={String(summary.free) + String(summary.cod)} free={summary.free} cod={summary.cod} district={district} choose={setDistrict}/>
+    <CustomerDetails online={summary.online} paying={paying} select={select} profile={profile} key={String(summary.free) + String(summary.cod)} free={summary.free} cod={summary.cod} district={district} choose={setDistrict}/>
     <aside className={s.summary}>
       <div className={s.row}><h2>Order summary</h2><Link className={s.text} href="/bag">View bag</Link></div>
       {direct && <p>Buy Now includes only this selection. Your bag stays unchanged.</p>}
       <Lines quote={current} edit={false}/>
       <Totals summary={{ ...summary, ...totals }}/>
       {notice}
-      <button disabled={pending || uncertain || (!direct && busy) || !summary.cod || !totals.payable} className={s.primary}>
-        {pending ? "Checking order…" : "Place order"}</button>
-      <p>{summary.cod ? "Pay in cash when your order arrives." : "Ordering is temporarily unavailable."}</p>
+      <button disabled={pending || uncertain || (!direct && busy) || (!paying && !summary.cod) || outsideRange || !totals.payable} className={s.primary}>
+        {pending ? "Checking order…" : paying ? "Continue to SSLCOMMERZ" : "Place order"}</button>
+      {summary.message && <p>{summary.message}</p>}
+      {outsideRange && <p>Online payments require BDT 10 to 500,000.</p>}
+      <p>{paying ? "Stock held for " + summary.minutes + " minutes. No real payment." : summary.cod ? "Pay in cash when your order arrives." : "Ordering is temporarily unavailable."}</p>
     </aside>
   </form>;
 }

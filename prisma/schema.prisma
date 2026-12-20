@@ -115,7 +115,7 @@ model StockMovement {
 
   @@index([variantId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([actorAdminId])
-  @@unique([orderId, variantId])
+  @@unique([orderId, variantId, movementType])
   @@map("stock_movements")
 }
 
@@ -429,6 +429,8 @@ model BusinessSettings {
  freeEnabled Boolean @default(true) @map("free_enabled")
  inclusive Boolean @default(false)
  codEnabled Boolean @default(true) @map("cod_enabled")
+ paymentMessage String @default("") @map("payment_message")
+ reservationMinutes Int @default(30) @map("reservation_minutes")
  onlineEnabled Boolean @default(false) @map("online_enabled")
  freeShippingThresholdMinor BigInt @default(500000) @map("free_shipping_threshold_minor")
  lowStockThreshold Int? @map("low_stock_threshold")
@@ -507,6 +509,7 @@ model CustomerAccount {
 }
 
 model Order {
+  payment OnlinePayment?
   checkoutKey String? @unique @map("checkout_key")
   checkoutFingerprint String? @map("checkout_fingerprint")
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
@@ -550,7 +553,7 @@ model Order {
 }
 
 model OrderItem {
-  sale StockMovement?
+  movements StockMovement[]
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderId String @map("order_id") @db.Uuid
   variantId String @map("variant_id") @db.Uuid
@@ -681,4 +684,33 @@ model CustomerAddress {
   account CustomerAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
   @@index([accountId])
   @@map("customer_addresses")
+}
+
+model OnlinePayment {
+  orderId String @id @map("order_id") @db.Uuid
+  order Order @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  reference String @unique
+  merchant String
+  state String @default("pending")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  nextCheck DateTime @default(now()) @map("next_check") @db.Timestamptz(6)
+  hosted String?
+  validationDigest String? @unique @map("validation_digest")
+  verifiedMinor BigInt? @map("verified_minor")
+  verifiedAt DateTime? @map("verified_at") @db.Timestamptz(6)
+  reason String?
+  events PaymentEvent[]
+  @@index([state, nextCheck])
+  @@map("online_payments")
+}
+
+model PaymentEvent {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  payment OnlinePayment @relation(fields: [orderId], references: [orderId], onDelete: Restrict, onUpdate: Restrict)
+  state String
+  reason String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  @@index([orderId, createdAt])
+  @@map("payment_events")
 }

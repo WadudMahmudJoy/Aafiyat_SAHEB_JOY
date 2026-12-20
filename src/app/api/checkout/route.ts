@@ -1,3 +1,5 @@
+import { gateway } from "@/lib/sslcommerz";
+import { paymentReceipt, startPayment } from "@/lib/payments";
 import { customerSession, sessionKey } from "@/lib/customer-session";
 import { reply, limit } from "@/lib/storefront-limit";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
@@ -14,7 +16,7 @@ const phone = z.string().max(32).transform(value => value.trim()
   .pipe(z.string().regex(/^\+[1-9]\d{6,14}$/));
 const requestKey = z.uuidv4();
 const checkout = z.strictObject({
-  accountId: z.uuid().optional(), key: requestKey, method: z.literal("cod"), items: schema, revision: z.string().regex(/^[a-f0-9]{64}$/),
+  accountId: z.uuid().optional(), key: requestKey, method: z.enum(["cod","sslcommerz"]), city: text(50).optional(), postcode: z.string().regex(/^\d{4}$/).optional(), items: schema, revision: z.string().regex(/^[a-f0-9]{64}$/),
   name: text(120), phone, address: text(500),
   email: z.union([z.literal(""), z.email().max(254)]).optional(),
   district: z.enum(["inside", "outside"]).optional(),
@@ -23,8 +25,12 @@ const lookup = z.strictObject({ key: requestKey, recover: z.literal(true) });
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const keyed = (value: string) => createHmac("sha256", process.env.BETTER_AUTH_SECRET!).update("cod:v1:" + value).digest("hex");
 
-const receipt = { orderNumber: true, totalMinor: true } as const;
-function success(order: { orderNumber: string; totalMinor: bigint }) {
+const receipt = { id: true, paymentMode: true, ownerAccountId: true, orderNumber: true, totalMinor: true } as const;
+async function success(order: { id: string; paymentMode: string; ownerAccountId: string | null; orderNumber: string; totalMinor: bigint }, check = false) {
+  if (order.paymentMode === "online_prepaid") {
+    if (order.ownerAccountId && (await customerSession(await sessionKey()))?.id !== order.ownerAccountId) return reply(403);
+    return paymentReceipt(order, check);
+  }
   return reply(200, { reference: order.orderNumber, payable: String(order.totalMinor) });
 }
 
@@ -53,9 +59,13 @@ export async function POST(request: Request) {
     } catch { return reply(400); }
     const checkoutKey = digest(data.key);
     const previous = await prisma.order.findUnique({ where: { checkoutKey }, select: { ...receipt, checkoutFingerprint: true } });
-    if ("recover" in data) return previous ? success(previous) : reply(404);
+    if ("recover" in data) return previous ? await success(previous,true) : reply(404);
     const fingerprint = keyed(JSON.stringify(data));
-    if (previous) return previous.checkoutFingerprint === fingerprint ? success(previous) : reply(409);
+    if (previous) return previous.checkoutFingerprint === fingerprint ? await success(previous) : reply(409);
+    const online = data.method === "sslcommerz";
+    const config = gateway();
+    if (online && (!config || !data.email || data.email.length > 50 || !data.city || !data.postcode ||
+      data.name.length > 50 || data.address.length > 100)) return reply(400);
     const blocked = await limit("phone:" + data.phone, 600, 6);
     if (blocked) return blocked;
     const items = new Map(data.items.map(i => [i.id, i.quantity]));
@@ -66,9 +76,10 @@ export async function POST(request: Request) {
       await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
       await tx.$executeRaw`SET LOCAL statement_timeout='5s'`;
       const { rows, result: { summary } } = await quote(items, tx);
-      if (!summary?.cod || summary.revision !== input.revision) return null;
+      if (!summary || !(online ? summary.online : summary.cod) || summary.revision !== input.revision) return null;
       const { shipping, payable } = delivery(summary, input.district);
       if (shipping === null || payable === null || BigInt(payable) > BigInt("9223372036854775807")) return null;
+      if (online && (BigInt(payable) < BigInt(1000) || BigInt(payable) > BigInt(50000000))) return null;
       const policy = rows[0];
       const owner = await customerSession(session, tx);
       if (owner?.id !== input.accountId) return null;
@@ -78,12 +89,16 @@ export async function POST(request: Request) {
         customerId: customer.id, ownerAccountId: owner?.id, contactName: input.name, contactPhone: input.phone,
         contactEmail: input.email || null, shippingAddress: input.address,
         subtotalMinor: BigInt(summary.subtotal), discountMinor: 0, shippingMinor: BigInt(shipping),
-        taxMinor: 0, totalMinor: BigInt(payable), paymentMode: "cod", paymentStatus: "unpaid",
-        acceptedAt: new Date(), fulfillmentStatus: "unfulfilled",
+        taxMinor: 0, totalMinor: BigInt(payable), paymentMode: online ? "online_prepaid" : "cod", paymentStatus: online ? "pending" : "unpaid",
+        acceptedAt: online ? null : new Date(), fulfillmentStatus: "unfulfilled",
         shippingRuleSnapshot: { version: summary.version, boundary: "Dhaka district", declared: input.district ?? null,
           inside: String(policy.inside), outside: String(policy.outside), threshold: summary.threshold,
           enabled: summary.enabled, inclusive: summary.inclusive, free: summary.free },
-        policySnapshot: { version: summary.version, exchangeDays: summary.days, exchangeAnchor: policy.anchor, cod: true },
+        policySnapshot: { version: summary.version, exchangeDays: summary.days, exchangeAnchor: policy.anchor, cod: !online, ...(online && { reservationMinutes: policy.minutes }) },
+      } });
+      if (online) await tx.onlinePayment.create({ data: {
+        reference: randomBytes(15).toString("hex"), orderId: created.id, merchant: config!.merchant,
+        expiresAt: new Date(Date.now() + policy.minutes * 60000), nextCheck: new Date(Date.now() + 60000),
       } });
       for (const row of rows) {
         const quantity = items.get(row.id)!;
@@ -92,15 +107,15 @@ export async function POST(request: Request) {
           discountMinor: 0, totalMinor: row.price * BigInt(quantity) } });
         // Preserve the exact monotonic revision used by admin stock corrections.
         const changed = await tx.$executeRaw`UPDATE inventory_balances
-          SET on_hand=on_hand-${quantity}::int,
+          SET on_hand=on_hand-${online ? 0 : quantity}::int, reserved=reserved+${online ? quantity : 0}::int,
             updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond')
           WHERE variant_id=${row.id}::uuid AND on_hand=${row.onHand} AND reserved=${row.reserved}
             AND on_hand-reserved>=${quantity}`;
         if (changed !== 1) throw new Error("Stock changed");
         await tx.stockMovement.create({ data: { orderId: created.id, variantId: row.id,
-          movementType: "cod_sale", deltaOnHand: -quantity, onHandBefore: row.onHand,
-          onHandAfter: row.onHand - quantity, reservedBefore: row.reserved, reservedAfter: row.reserved,
-          reason: "COD order " + created.orderNumber, idempotencyKey: randomUUID(), requestFingerprint: fingerprint } });
+          movementType: online ? "reserve" : "cod_sale", deltaOnHand: online ? 0 : -quantity, deltaReserved: online ? quantity : 0, onHandBefore: row.onHand,
+          onHandAfter: row.onHand - (online ? 0 : quantity), reservedBefore: row.reserved, reservedAfter: row.reserved + (online ? quantity : 0),
+          reason: (online ? "Online hold " : "COD order ") + created.orderNumber, idempotencyKey: randomUUID(), requestFingerprint: fingerprint } });
       }
       return created;
     }, { isolationLevel: "Serializable", timeout: 12000 });
@@ -111,7 +126,7 @@ export async function POST(request: Request) {
       order = await create();
     } catch (error) {
       const recorded = await prisma.order.findUnique({ where: { checkoutKey }, select: { ...receipt, checkoutFingerprint: true } });
-      if (recorded) return recorded.checkoutFingerprint === fingerprint ? success(recorded) : reply(409);
+      if (recorded) return recorded.checkoutFingerprint === fingerprint ? await success(recorded) : reply(409);
       // Raw locking reads may report SQLSTATE via Prisma's raw query error.
       const failure = error as { code?: string; meta?: { code?: string } };
       if (failure?.code !== "P2034" && !(failure?.code === "P2010" &&
@@ -122,9 +137,10 @@ export async function POST(request: Request) {
       }
       order = await create();
     }
-    if (order) return success(order);
+    if (order && online) await startPayment(order.id, input);
+    if (order) return await success(order);
     const replay = await prisma.order.findUnique({ where: { checkoutKey }, select: { ...receipt, checkoutFingerprint: true } });
-    return replay?.checkoutFingerprint === fingerprint ? success(replay) : reply(409);
+    return replay?.checkoutFingerprint === fingerprint ? await success(replay) : reply(409);
   } catch {
     // A disconnect may have happened after COMMIT. Retry only with the same key.
     return reply(503, {}, 2);

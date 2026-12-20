@@ -66,7 +66,7 @@ export async function getInventoryDetail(headers: Headers, variantId: string, hi
     // The UUID cursor resolves its timestamp in SQL, retaining all six digits.
     // It is bound to this variant; another variant's cursor reveals no history.
     const rows = await tx.$queryRaw<InventoryMovement[]>`
-      SELECT m.id, m.movement_type AS "movementType", COALESCE(u.name,'COD checkout') AS actor,
+      SELECT m.id, m.movement_type AS "movementType", COALESCE(u.name,CASE WHEN m.movement_type='cod_sale' THEN 'COD checkout' ELSE 'Online checkout' END) AS actor,
         to_char(m.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt", m.reason,
         m.delta_on_hand AS "deltaOnHand", m.on_hand_before AS "onHandBefore", m.on_hand_after AS "onHandAfter",
         m.reserved_before AS "reservedBefore", m.reserved_after AS "reservedAfter"
