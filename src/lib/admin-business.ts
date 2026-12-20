@@ -6,18 +6,18 @@ import { getAdminDashboard } from "./admin-dashboard";
 import { requireAdminPermission } from "./admin-authorization";
 import { BusinessInputError,strictBusinessFields,minorUnits,parseOfferValue,plainText,boundedInteger,booleanText,utcInstant } from "./business-rules";
 import { storageConfigured } from "./media-storage";
-type Settings={version:bigint;free_shipping_threshold_minor:bigint;low_stock_threshold:number|null;consent_visible:boolean;consent_notice:string;consent_version:number;exchange_days:number;exchange_anchor:string;reviews_enabled:boolean};
+type Settings={inside_fee_minor:bigint;outside_fee_minor:bigint;free_enabled:boolean;inclusive:boolean;cod_enabled:boolean;online_enabled:boolean;version:bigint;free_shipping_threshold_minor:bigint;low_stock_threshold:number|null;consent_visible:boolean;consent_notice:string;consent_version:number;exchange_days:number;exchange_anchor:string;reviews_enabled:boolean};
 type OfferRow={id:string;name:string;coupon_code:string|null;kind:string;value:bigint;starts_at:Date;ends_at:Date;active:boolean;version:bigint};
 class Conflict extends Error{}
 function revision(value:string){if(!/^[1-9]\d{0,18}$/.test(value)||BigInt(value)>BigInt("9223372036854775806"))throw new BusinessInputError();return BigInt(value);}
 function uuid(value:string){if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))throw new BusinessInputError();return value.toLowerCase();}
-const settingsDto=(r:Settings)=>({...r,version:r.version.toString(),free_shipping_threshold_minor:r.free_shipping_threshold_minor.toString()});
+const settingsDto=(r:Settings)=>({...r,inside_fee_minor:String(r.inside_fee_minor),outside_fee_minor:String(r.outside_fee_minor),version:r.version.toString(),free_shipping_threshold_minor:r.free_shipping_threshold_minor.toString()});
 const offerDto=(r:OfferRow)=>({...r,version:r.version.toString(),value:r.value.toString(),starts_at:r.starts_at.toISOString(),ends_at:r.ends_at.toISOString()});
 export async function readBusiness(headers:Headers,mode:"settings"|"offers",cursor?:string){
  const permission=mode==="settings"?"settings:manage":"marketing:manage";
  const dashboard=await getAdminDashboard(headers,permission);
  const after=cursor?uuid(cursor):null;
- const [present]=await prisma.$queryRaw<{present:boolean}[]>`SELECT to_regclass('public.business_settings') IS NOT NULL AND to_regclass('public.offers') IS NOT NULL AS present`;
+ const [present]=await prisma.$queryRaw<{present:boolean}[]>`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='business_settings' AND column_name='inside_fee_minor') AND to_regclass('public.offers') IS NOT NULL AS present`;
  if(!present.present)return {dashboard,available:false as const,settings:null,offers:[],nextCursor:null,audit:[],storage:storageConfigured()};
  const [settings]=await prisma.$queryRaw<Settings[]>`SELECT * FROM business_settings WHERE id=true`;
  const offers=mode==="offers"?await prisma.$queryRaw<OfferRow[]>`SELECT * FROM offers WHERE (${after}::uuid IS NULL OR id>${after}::uuid) ORDER BY id LIMIT 21`:[];
@@ -31,7 +31,9 @@ export async function writeBusiness(headers:Headers,mode:"settings"|"offers",for
   const base=auth.options.baseURL;if(typeof base!=="string"||headers.get("origin")!==new URL(base).origin||headers.get("sec-fetch-site")==="cross-site")return {ok:false,message:"Access denied."};
   const actor=await requireAdminPermission(mode==="settings"?"settings:manage":"marketing:manage",headers);
   if(mode==="settings"){
-   const v=strictBusinessFields(form,["version","threshold","lowStock","consentVisible","consentNotice"]);
+   const fields=["inside","outside","freeEnabled","inclusive","codEnabled","onlineEnabled"];
+   const extended=fields.some(key=>form.has(key));
+   const v=strictBusinessFields(form,[...(extended?fields:[]),"version","threshold","lowStock","consentVisible","consentNotice"]);
    const version=revision(v.version),threshold=minorUnits(v.threshold),low=v.lowStock===""?null:boundedInteger(v.lowStock),visible=booleanText(v.consentVisible),notice=plainText(v.consentNotice,1000);
    if(visible&&!notice)throw new BusinessInputError();
    const saved=await prisma.$transaction(async tx=>{
@@ -53,8 +55,24 @@ export async function writeBusiness(headers:Headers,mode:"settings"|"offers",for
     if(old.consent_visible!==visible)changes.consentVisible={before:old.consent_visible,after:visible};
     if(old.consent_version!==noticeVersion)changes.noticeVersion={before:old.consent_version,after:noticeVersion};
     if(changes.consentVisible||changes.noticeVersion)changed.push("consent");
+    const next={
+      inside_fee_minor:extended?minorUnits(v.inside):old.inside_fee_minor,
+      outside_fee_minor:extended?minorUnits(v.outside):old.outside_fee_minor,
+      free_enabled:extended?booleanText(v.freeEnabled):old.free_enabled,
+      inclusive:extended?booleanText(v.inclusive):old.inclusive,
+      cod_enabled:extended?booleanText(v.codEnabled):old.cod_enabled,
+      online_enabled:extended?booleanText(v.onlineEnabled):old.online_enabled,
+    };
+    for(const field of Object.keys(next) as (keyof typeof next)[]){
+      const before=old[field],after=next[field];
+      if(before===after)continue;
+      changed.push(field);
+      changes[field]={before:typeof before==="bigint"?String(before):before,after:typeof after==="bigint"?String(after):after};
+    }
     if(!changed.length)return false;
-    await tx.$executeRaw`UPDATE business_settings SET free_shipping_threshold_minor=${threshold},low_stock_threshold=${low},consent_visible=${visible},consent_notice=${notice},consent_version=${noticeVersion},version=version+1,updated_by=${actor.adminUserId}::uuid,updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=true`;
+    await tx.$executeRaw`UPDATE business_settings SET inside_fee_minor=${next.inside_fee_minor},
+      outside_fee_minor=${next.outside_fee_minor},free_enabled=${next.free_enabled},inclusive=${next.inclusive},
+      cod_enabled=${next.cod_enabled},online_enabled=${next.online_enabled},free_shipping_threshold_minor=${threshold},low_stock_threshold=${low},consent_visible=${visible},consent_notice=${notice},consent_version=${noticeVersion},version=version+1,updated_by=${actor.adminUserId}::uuid,updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=true`;
     await tx.auditLog.create({data:{actorId:actor.adminUserId,action:"settings.update",entityId:"business_settings",summary:{version:(version+BigInt(1)).toString(),noticeVersion,changed,changes}}});
     return true;
    },{maxWait:5000,timeout:10000});

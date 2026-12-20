@@ -12,9 +12,9 @@ export function minorUnits(value:unknown):bigint {
   if(result>MAX_MINOR)return invalid();
   return result;
 }
-export function freeShippingEligible(postDiscountMerchandiseMinor:bigint,thresholdMinor:bigint):boolean {
+export function freeShippingEligible(postDiscountMerchandiseMinor:bigint,thresholdMinor:bigint,inclusive=false):boolean {
   if(postDiscountMerchandiseMinor<BigInt(0)||thresholdMinor<BigInt(0)||postDiscountMerchandiseMinor>MAX_MINOR||thresholdMinor>MAX_MINOR)return invalid();
-  return postDiscountMerchandiseMinor>thresholdMinor;
+  return inclusive ? postDiscountMerchandiseMinor>=thresholdMinor : postDiscountMerchandiseMinor>thresholdMinor;
 }
 export function publicStockStatus(balance:{onHand:number;reserved:number;lowStockThreshold:number|null}|null,defaultThreshold:number|null) {
   if(!balance)return "Out of Stock" as const;

@@ -1,0 +1,43 @@
+"use client";
+
+import { useState } from "react";
+import type { readBusiness } from "@/lib/admin-business";
+import { freeShippingEligible, minorUnits } from "@/lib/business-rules";
+import { money } from "@/lib/order-validation";
+
+type Settings = NonNullable<Awaited<ReturnType<typeof readBusiness>>["settings"]>;
+const decimal = (minor: string) => money(minor).slice(4).replaceAll(",", "");
+
+export function ShippingFields({ settings: s }: { settings: Settings }) {
+  const [values, set] = useState({
+    inside: decimal(s.inside_fee_minor), outside: decimal(s.outside_fee_minor),
+    threshold: decimal(s.free_shipping_threshold_minor), freeEnabled: String(s.free_enabled),
+    inclusive: String(s.inclusive), codEnabled: String(s.cod_enabled), onlineEnabled: String(s.online_enabled),
+    sample: decimal(s.free_shipping_threshold_minor),
+  });
+  function field(key: keyof typeof values) {
+    return { name: key === "sample" ? undefined : key, value: values[key],
+      onChange: (event: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
+        set({ ...values, [key]: event.target.value }) };
+  }
+  function preview() {
+    try {
+      const amount = minorUnits(values.sample);
+      const free = values.freeEnabled === "true" && freeShippingEligible(amount, minorUnits(values.threshold), values.inclusive === "true");
+      const fee = (value: string) => money(String(free ? 0 : minorUnits(value)));
+      return "Inside " + fee(values.inside) + " · Outside " + fee(values.outside);
+    } catch { return "Enter valid amounts to preview delivery fees."; }
+  }
+  return <>
+    <label>Inside Dhaka fee (BDT)<input required inputMode="decimal" {...field("inside")}/></label>
+    <label>Outside Dhaka fee (BDT)<input required inputMode="decimal" {...field("outside")}/></label>
+    <label>Free shipping<select {...field("freeEnabled")}><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
+    <label>Free-shipping threshold (BDT)<input required inputMode="decimal" {...field("threshold")}/></label>
+    <label>After discounts<select {...field("inclusive")}><option value="false">Strictly above</option><option value="true">At or above</option></select></label>
+    <label>Preview subtotal (BDT)<input inputMode="decimal" {...field("sample")}/></label>
+    <output aria-live="polite">{preview()}</output>
+    <label>Cash on delivery<select {...field("codEnabled")}><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
+    <label>Online payment preference<select {...field("onlineEnabled")}><option value="false">Disabled</option><option value="true">Enable once gateway is ready</option></select></label>
+    <p>SSLCOMMERZ is unavailable regardless of preference until secure integration.</p>
+  </>;
+}

@@ -50,7 +50,7 @@ export default async function Product({ params }: Props) {
   if (!product?.variants.length || !product.images?.length) notFound();
   const { name, slug, description, category, variants } = product;
   const [settings, related, guide] = await Promise.all([
-    prisma.businessSettings.findUnique({ where: { id: true }, select: { freeShippingThresholdMinor: true, exchangeDays: true } }),
+    prisma.businessSettings.findUnique({ where: { id: true }, select: { freeEnabled: true, inclusive: true, insideFeeMinor: true, outsideFeeMinor: true, freeShippingThresholdMinor: true, exchangeDays: true } }),
     browse({ category: category.slug, exclude: slug }, 4),
     Guide({ product: product.id, category: category.id }),
   ]);
@@ -64,8 +64,8 @@ export default async function Product({ params }: Props) {
     <ProductOptions key={slug} name={name} category={category.name} description={description}
       frames={frames} variants={options} guide={guide}>
       <details><summary>Delivery</summary>
-        {settings && <p>Free shipping applies when the merchandise subtotal after discounts is above {bdt(settings.freeShippingThresholdMinor)}.</p>}
-        <p>Delivery areas, rates and timing will be confirmed before ordering opens.</p>
+        {settings?.freeEnabled && <p>Free shipping applies when the merchandise subtotal after discounts is {settings.inclusive ? "at or above" : "above"} {bdt(settings.freeShippingThresholdMinor)}.</p>}
+        <p>{settings && <>Inside Dhaka district {bdt(settings.insideFeeMinor)} · Outside {bdt(settings.outsideFeeMinor)}</>}</p>
       </details>
       <details><summary>Exchanges</summary>
         {settings && <p>The exchange window is {settings.exchangeDays} days.</p>}

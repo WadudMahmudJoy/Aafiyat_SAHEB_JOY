@@ -7,10 +7,10 @@ import { hasAdminPermission } from "@/lib/admin-permissions";
 import { getAdminDashboard } from "@/lib/admin-dashboard";
 import { acknowledgeInput, boundedText, orderId, parseOrderFilters } from "@/lib/order-validation";
 
-export type OrderRow = { id: string; orderNumber: string; customerId: string; contactName: string; paymentStatus: string; fulfillmentStatus: string; total: string; createdAt: string; acceptedAt: string | null; acknowledgedAt: string | null; cancelledAt: string | null; association: string };
+export type OrderRow = { id: string; orderNumber: string; customerId: string; contactName: string; paymentMode: string; paymentStatus: string; fulfillmentStatus: string; total: string; createdAt: string; acceptedAt: string | null; acknowledgedAt: string | null; cancelledAt: string | null; association: string };
 export type CustomerRow = { id: string; displayName: string; phone: string; email: string | null; createdAt: string; association: string };
 const projection = Prisma.sql`o.id, o.order_number AS "orderNumber",o.customer_id AS "customerId",o.contact_name AS "contactName",
- o.payment_status AS "paymentStatus",o.fulfillment_status AS "fulfillmentStatus",o.total_minor::text AS total,
+ o.payment_mode AS "paymentMode",o.payment_status AS "paymentStatus",o.fulfillment_status AS "fulfillmentStatus",o.total_minor::text AS total,
  to_char(o.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt",
  to_char(o.accepted_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "acceptedAt",
  to_char(o.acknowledged_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "acknowledgedAt",

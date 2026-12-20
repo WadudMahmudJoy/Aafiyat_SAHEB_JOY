@@ -39,9 +39,9 @@
 .guest {border-top:1px solid #ded6c5;padding-top:14px}
 .fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--field-gap);margin:14px 0 20px}
 .fields label {font-size:13px;font-weight:650}
-.fields>div:first-child,.fields>div:last-child {grid-column:1/-1}
-.fields input,.fields textarea {display:block;border:1px solid #c9c1b0;background:#fffdf9;padding:9px 12px;width:100%;margin-top:var(--detail-gap);font:500 16px/1.5 Shop,sans-serif}
-.fields :is(input,textarea):focus {outline:2px solid #977030}
+.fields>div:first-child,.fields>div:nth-child(n+4) {grid-column:1/-1}
+.fields input,.fields textarea,.fields select {display:block;border:1px solid #c9c1b0;background:#fffdf9;padding:9px 12px;width:100%;margin-top:var(--detail-gap);font:500 16px/1.5 Shop,sans-serif}
+.fields :is(input,textarea,select):focus {outline:2px solid #977030}
 .fields textarea {resize:vertical}
 .fields [aria-invalid=true] {border-color:#923d29}
 .error {display:block;color:#923d29;font-size:13px;margin-top:4px}

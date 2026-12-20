@@ -11,7 +11,7 @@ const distributed = process.env.NODE_ENV === "production" || url !== undefined;
 const verified = "x-aafiyat-verified-ip";
 const proof = "x-aafiyat-proxy-token";
 
-function clientAddress(headers: Headers) {
+export function clientAddress(headers: Headers) {
   const expected = process.env.AUTH_RATE_PROXY_TOKEN;
   const supplied = headers.get(proof);
   const ip = headers.get("x-aafiyat-client-ip");

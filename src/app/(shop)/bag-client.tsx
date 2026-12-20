@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Quote } from "../api/bag/route";
 import { Icon } from "../shop-controls";
+import { delivery, type District } from "@/lib/delivery-classification";
 import { bdt } from "./money";
 import s from "./bag.module.css";
 
@@ -202,10 +203,10 @@ function Lines({ quote, edit }: { quote: Quote; edit: boolean }) {
 function Totals({ summary }: { summary: NonNullable<Quote["summary"]> }) {
   return <div aria-live="polite">
     <div className={s.row}>Subtotal <strong>{bdt(summary.subtotal)}</strong></div>
-    <div className={s.row}>Shipping <strong>{summary.shipping === null ? "Pending" : "Free"}</strong></div>
+    <div className={s.row}>Shipping <strong>{summary.shipping === null ? "Pending" : summary.shipping === "0" ? "Free" : bdt(summary.shipping)}</strong></div>
     <div className={s.total}>Final payable <strong>{summary.payable ? bdt(summary.payable) : "Pending"}</strong></div>
-    <p>Free shipping above {bdt(summary.threshold)} after discounts. {summary.days}-day exchange window.</p>
-    {!summary.payable && <p>Delivery rates are awaiting confirmation.</p>}
+    <p>{summary.enabled && <>Free shipping {summary.inclusive ? "from" : "above"} {bdt(summary.threshold)} after discounts.</>} {summary.days}-day exchange window.</p>
+    {!summary.payable && <p>Confirm your delivery district at checkout.</p>}
   </div>;
 }
 
@@ -238,14 +239,13 @@ function validateDetail(input: HTMLInputElement | HTMLTextAreaElement) {
   input.setCustomValidity("");
   if (input.required && !value) return "This field is required.";
   if (input.validity.typeMismatch) return "Enter a valid email address or leave this blank.";
-  if (input.type === "tel" && !/^\+?[0-9০-৯]{7,15}$/.test(value.replace(/[\s()-]/g, ""))) {
-    return "Enter a phone number with 7 to 15 digits.";
+  if (input.type === "tel" && !/^(?:01\d{9}|8801\d{9}|\+[1-9]\d{6,14})$/.test(value.replace(/[\s()-]/g, "").replace(/[০-৯]/g, c => String(c.charCodeAt(0) - 0x09e6)))) {
+    return "Use a Bangladesh mobile number or include your international calling code.";
   }
   return "";
 }
 
-function CustomerDetails() {
-  // Keep values in the browser. No submit target, persistence or address lookup.
+function CustomerDetails({ free, cod, district, choose }: { free: boolean; cod: boolean; district?: District; choose: (v: District) => void }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   function validation(name: string) {
     function check(input: HTMLInputElement | HTMLTextAreaElement, touched: boolean) {
@@ -289,17 +289,25 @@ function CustomerDetails() {
           placeholder="House, street, area, city or district"/>
         {feedback("address")}
       </div>
+      {!free && <div>
+        <label htmlFor="district">Confirm delivery location</label>
+        <select id="district" name="district" required value={district ?? ""} onChange={e => choose(e.target.value as District)}>
+          <option value="" disabled>Select district coverage</option>
+          <option value="inside">Inside Dhaka district</option>
+          <option value="outside">Outside Dhaka district</option>
+        </select>
+      </div>}
     </div>
     <fieldset className={s.methods}>
       <legend>Payment method</legend>
-      <label><input type="radio" name="paymentMethod" value="cod" defaultChecked/>Cash on Delivery (COD)</label>
-      <label><input type="radio" name="paymentMethod" value="sslcommerz"/>Pay online — SSLCOMMERZ</label>
+      <label><input type="radio" name="paymentMethod" value="cod" disabled={!cod} defaultChecked={cod}/>Cash on Delivery (COD){!cod && " · Unavailable"}</label>
+      <label><input type="radio" name="paymentMethod" value="sslcommerz" disabled/>Pay online — SSLCOMMERZ · Unavailable</label>
     </fieldset>
   </div>;
 }
 
 export function Checkout({ direct }: { direct?: Item }) {
-  const { quote, busy, error } = useBag();
+  const { quote, busy, error, refresh } = useBag();
   const [instant, setInstant] = useState<Quote | null>(null);
   useEffect(() => {
     if (!direct) return;
@@ -323,19 +331,123 @@ export function Checkout({ direct }: { direct?: Item }) {
       window.removeEventListener("pageshow", restore);
     };
   }, [direct]);
+
+  const [confirmed, setConfirmed] = useState<{ reference: string; payable: string }>();
+  const confirmation = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!confirmed) return;
+    confirmation.current?.focus({ preventScroll: true });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [confirmed]);
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [checking, setChecking] = useState(true);
+  const [district, setDistrict] = useState<District>();
+  const sending = useRef(false);
   const current = direct ? instant : quote;
-  if (!current || (!direct && busy && !current.lines.length)) return <p role="status">Checking selection…</p>;
-  if (!direct && !error && !current.lines.length) return <Empty/>;
-  if (!current.summary || (!direct && error)) return <p role="alert">Unable to confirm this selection. <Link className={s.text} href={direct ? "/products" : "/bag"}>Review items</Link></p>;
-  return <div className={s.grid}>
-    <CustomerDetails/>
+  const storage = "aafiyat.checkout.1";
+  type Attempt = { key: string; items: Item[]; direct: boolean };
+
+  const send = useCallback(async (attempt: Attempt, details?: object) => {
+    if (sending.current) return;
+    sending.current = true;
+    setPending(true);
+    setMessage("");
+    try {
+      setUncertain(true);
+      const response = await fetch("/api/checkout", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(details ? { key: attempt.key, items: attempt.items, ...details }
+          : { key: attempt.key, recover: true }), signal: AbortSignal.timeout(20000),
+      });
+      if (response.ok) {
+        const receipt = await response.json();
+        if (!/^AS-[A-F0-9]{32}$/.test(receipt.reference) || !/^\d+$/.test(receipt.payable)) throw new Error();
+        setConfirmed(receipt);
+        try {
+          if (JSON.parse(sessionStorage.getItem(storage) ?? "null")?.key === attempt.key) {
+            sessionStorage.removeItem(storage);
+            if (!attempt.direct) {
+              const remaining = read().filter(line => !attempt.items.some(i => i.id === line.id && i.quantity === line.quantity));
+              localStorage.setItem(key, JSON.stringify(remaining));
+              refresh();
+            }
+          }
+        } catch { setMessage("Please review your bag before shopping again."); }
+      } else if (response.status === 404 && !details) {
+        // Keep the same key if an earlier submission may still be in flight.
+        setUncertain(false);
+        setMessage("No confirmed order found. Review your details before retrying.");
+      } else if (response.status === 400) {
+        setUncertain(false);
+        setMessage("Check the contact details and delivery address.");
+      } else if (response.status === 409) {
+        setMessage("Your selection or the delivery terms changed. Reload to review before ordering.");
+      } else if (response.status === 429) {
+        setMessage("Too many attempts. Please wait before checking again.");
+      } else throw new Error();
+    } catch {
+      setMessage("Order status uncertain. Check your order before retrying.");
+    } finally {
+      setPending(false);
+      setChecking(false);
+      sending.current = false;
+    }
+  }, [refresh]);
+
+  const recover = useCallback(() => {
+    try {
+      const previous = sessionStorage.getItem(storage);
+      if (previous) return void send(JSON.parse(previous));
+    } catch { setMessage("Allow session storage to safely retry checkout."); }
+    setChecking(false);
+  }, [send]);
+  useEffect(() => { queueMicrotask(recover); }, [recover]);
+
+  function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (sending.current || uncertain || !current?.summary?.cod || (!direct && busy)) return;
+    const data = new FormData(event.currentTarget);
+    try {
+      const previous = sessionStorage.getItem(storage);
+      const attempt = {
+        key: previous ? JSON.parse(previous).key : crypto.randomUUID(),
+        items: current.lines.map(({ id, quantity }) => ({ id, quantity })), direct: !!direct,
+      };
+      sessionStorage.setItem(storage, JSON.stringify(attempt));
+      void send(attempt, {
+        name: data.get("fullName"), phone: data.get("phone"), email: data.get("email"),
+        address: data.get("address"), method: data.get("paymentMethod"),
+        district: data.get("district") ?? undefined, revision: current.summary.revision,
+      });
+    } catch { setMessage("Allow session storage and use a secure connection to place an order."); }
+  }
+
+  if (confirmed) return <section ref={confirmation} tabIndex={-1} className={s.summary} role="status" aria-label="Order confirmed">
+    <h2>Order confirmed</h2>
+    <p>Save your order reference</p><strong style={{ overflowWrap: "anywhere", userSelect: "all" }}>{confirmed.reference}</strong>
+    <div className={s.total}>Due on delivery <strong>{bdt(confirmed.payable)}</strong></div>
+    <p>Cash on Delivery · Unpaid</p>{message && <p>{message}</p>}
+    <Link href="/shop" className={s.primary}>Continue shopping</Link>
+  </section>;
+  const notice = message && <p role="alert">{message} <button type="button" disabled={pending} className={s.text} onClick={recover}>Check order</button></p>;
+  if (checking || !current || (!direct && busy && !current.lines.length)) return <p role="status">Checking selection…</p>;
+  if (!direct && !error && !current.lines.length) return <>{notice}<Empty/></>;
+  if (!current.summary || (!direct && error)) return <>{notice}<p role="alert">Unable to confirm this selection. <Link className={s.text} href={direct ? "/products" : "/bag"}>Review items</Link></p></>;
+  const summary = current.summary;
+  const totals = delivery(summary, district);
+  return <form method="post" onSubmit={submit} className={s.grid}>
+    <CustomerDetails key={String(summary.free) + String(summary.cod)} free={summary.free} cod={summary.cod} district={district} choose={setDistrict}/>
     <aside className={s.summary}>
       <div className={s.row}><h2>Order summary</h2><Link className={s.text} href="/bag">View bag</Link></div>
       {direct && <p>Buy Now includes only this selection. Your bag stays unchanged.</p>}
       <Lines quote={current} edit={false}/>
-      <Totals summary={current.summary}/>
-      <button disabled className={s.primary}>Place order</button>
-      <p>Preview only. Orders and payments are unavailable. Your details will not be sent.</p>
+      <Totals summary={{ ...summary, ...totals }}/>
+      {notice}
+      <button disabled={pending || uncertain || (!direct && busy) || !summary.cod || !totals.payable} className={s.primary}>
+        {pending ? "Checking order…" : "Place order"}</button>
+      <p>{summary.cod ? "Pay in cash when your order arrives." : "Ordering is temporarily unavailable."}</p>
     </aside>
-  </div>;
+  </form>;
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { minorUnits,freeShippingEligible,publicStockStatus,plainText,internalDestination,strictBusinessFields,parseOfferValue,offerPreview,withinOfferSchedule,INITIAL_BUSINESS_POLICY } from "../src/lib/business-rules";
+import { delivery } from "../src/lib/delivery-classification";
 let passed=0;
 function check(name:string,run:()=>void){run();passed++;console.log("PASS: "+name);}
 check("strict greater-than shipping boundary and configurable exact threshold",()=>{
@@ -9,6 +10,16 @@ check("strict greater-than shipping boundary and configurable exact threshold",(
   assert(!freeShippingEligible(minorUnits("5000.00"),threshold));
   assert(freeShippingEligible(minorUnits("5000.01"),threshold));
   assert(!freeShippingEligible(BigInt(0),BigInt(0)));
+});
+check("paid delivery requires explicit district and preserves exact configured fees",()=>{
+  const quote={free:false,subtotal:"500000",fees:{inside:"10000",outside:"14800"}};
+  assert.deepEqual(delivery(quote),{shipping:null,payable:null});
+  assert.deepEqual(delivery(quote,"inside"),{shipping:"10000",payable:"510000"});
+  assert.deepEqual(delivery(quote,"outside"),{shipping:"14800",payable:"514800"});
+  assert.deepEqual(delivery({...quote,free:true}),{shipping:"0",payable:"500000"});
+  assert.equal(delivery({...quote,fees:{...quote.fees,outside:"8911"}},"outside").payable,"508911");
+  assert(freeShippingEligible(minorUnits("5000"),minorUnits("5000"),true));
+  assert(!freeShippingEligible(minorUnits("4999.99"),minorUnits("5000"),true));
 });
 check("minor-unit validation and BIGINT limit",()=>{
   assert.equal(minorUnits("92233720368547758.07").toString(),"9223372036854775807");

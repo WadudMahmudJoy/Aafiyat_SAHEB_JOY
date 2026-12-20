@@ -103,16 +103,19 @@ model StockMovement {
   onHandAfter        Int            @map("on_hand_after")
   reservedBefore     Int            @map("reserved_before")
   reservedAfter      Int            @map("reserved_after")
-  actorAdminId       String         @map("actor_admin_id") @db.Uuid
+  orderId            String?        @map("order_id") @db.Uuid
+  orderItem          OrderItem?     @relation(fields:[orderId,variantId],references:[orderId,variantId],onDelete:Restrict,onUpdate:Restrict)
+  actorAdminId       String?        @map("actor_admin_id") @db.Uuid
   reason             String
   createdAt          DateTime       @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
   idempotencyKey     String         @unique @map("idempotency_key") @db.Uuid
   requestFingerprint String         @map("request_fingerprint") @db.VarChar(64)
   variant            ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  actorAdmin         AdminUser      @relation(fields: [actorAdminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  actorAdmin         AdminUser?     @relation(fields: [actorAdminId], references: [id], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([variantId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([actorAdminId])
+  @@unique([orderId, variantId])
   @@map("stock_movements")
 }
 
@@ -421,6 +424,12 @@ model BusinessSettings {
  id Boolean @id @default(true)
  version BigInt @default(1)
  currency String @default("BDT") @db.Char(3)
+ insideFeeMinor BigInt @default(10000) @map("inside_fee_minor")
+ outsideFeeMinor BigInt @default(14800) @map("outside_fee_minor")
+ freeEnabled Boolean @default(true) @map("free_enabled")
+ inclusive Boolean @default(false)
+ codEnabled Boolean @default(true) @map("cod_enabled")
+ onlineEnabled Boolean @default(false) @map("online_enabled")
  freeShippingThresholdMinor BigInt @default(500000) @map("free_shipping_threshold_minor")
  lowStockThreshold Int? @map("low_stock_threshold")
  consentVisible Boolean @default(false) @map("consent_visible")
@@ -495,6 +504,8 @@ model CustomerAccount {
 }
 
 model Order {
+  checkoutKey String? @unique @map("checkout_key")
+  checkoutFingerprint String? @map("checkout_fingerprint")
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderNumber String @unique @map("order_number")
   customerId String @map("customer_id") @db.Uuid
@@ -536,6 +547,7 @@ model Order {
 }
 
 model OrderItem {
+  sale StockMovement?
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderId String @map("order_id") @db.Uuid
   variantId String @map("variant_id") @db.Uuid
@@ -625,4 +637,12 @@ model ProductLifecycleEvent {
  @@index([productId,createdAt(sort:Desc),id(sort:Desc)])
  @@index([actorAdminId])
  @@map("product_lifecycle_events")
+}
+
+model CheckoutLimit {
+  bucket String @id
+  attempts Int
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  @@index([expiresAt])
+  @@map("checkout_limits")
 }
