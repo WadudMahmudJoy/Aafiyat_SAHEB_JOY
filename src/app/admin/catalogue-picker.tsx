@@ -55,7 +55,7 @@ function Browse({ kind, productId, choose, selected }: {
 }
 
 export function CataloguePicker({ kind, id, name, label, empty, initial, value, onChange, productId, error }: {
-  kind: "draft" | "filter" | "variant"; id?: string; name: string; label: string; empty: string;
+  kind: "parent" | "draft" | "filter" | "variant"; id?: string; name: string; label: string; empty: string;
   initial: Choice[]; value: string; onChange?: (id: string) => void; productId?: string; error?: boolean;
 }) {
   const [picked, setPicked] = useState<Choice>();

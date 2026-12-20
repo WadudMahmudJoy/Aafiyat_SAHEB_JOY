@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { Storefront, categories, categoryUrl, productUrl } from "./storefront";
+import { categoryTree } from "@/lib/catalog";
+import { Storefront, categoryArt, categoryUrl, productUrl } from "./storefront";
 import { Cards } from "./(shop)/cards";
 import { browse } from "@/lib/shop-listing";
 import Image from "next/image";
@@ -15,8 +16,8 @@ export const metadata = {
 export const dynamic = "force-dynamic";
 
 const photo = (name: string) => "/lookbook/" + name + ".webp";
-const seasonal = { image: photo("summer"), label: "The summer edit", title: "Days in the Sun", link: categoryUrl("half-shirts"), cta: "Explore Half Shirts" };
-const wedding = { image: photo("occasion"), label: "The wedding edit", title: "Ceremonial Grace", link: categoryUrl("sherwani"), cta: "Explore Sherwani" };
+const summer = { image: photo("summer"), label: "The summer edit", title: "Days in the Sun", link: categoryUrl("half-shirts"), cta: "Explore Half Shirts" };
+const occasion = { image: photo("occasion"), label: "The wedding edit", title: "Ceremonial Grace", link: categoryUrl("sherwani"), cta: "Explore Sherwani" };
 const heritage = { image: photo("heritage"), label: "The heritage collection", title: "Where Tradition", line: "Meets Royalty", link: "#categories", cta: "Explore Collection" };
 
 type Entry = Awaited<ReturnType<typeof publicCms>>[number];
@@ -53,25 +54,38 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     const search = typeof params.q === "string" ? "?q=" + encodeURIComponent(params.q.slice(0, 80)) : "";
     redirect((category ? categoryUrl(category) : "/products") + search);
   }
-  const [hero, banners, stories, catalogue] = await Promise.all([
+  const [hero, banners, stories, catalogue, roots] = await Promise.all([
     publicCms("hero","homepage-hero").catch(() => []),
     publicCms("banner").catch(() => []),
     publicCms("story").catch(() => []),
-    Catalogue(),
+    Catalogue(), categoryTree().catch(() => []),
   ]);
-  const slides = [hero[0] ? campaign(hero[0]) : heritage, ...banners.slice(0, 2).map(campaign)];
+  const categories = roots.slice(0, 5);
+  const editorial = (slide: typeof summer) => {
+    const target = roots.find(c => categoryUrl(c.slug) === slide.link);
+    return target ? { ...slide, cta: "Explore " + target.name }
+      : { ...slide, link: "/products", cta: "Shop the collection" };
+  };
+  const seasonal = editorial(summer), wedding = editorial(occasion);
+  const eligible = new Set(roots.flatMap(root => [root.slug, ...root.children.map(c => c.slug)]));
+  const validLink = (entry: Entry) => !entry.ctaUrl?.startsWith("/categories/")
+    || eligible.has(entry.ctaUrl.slice("/categories/".length));
+  const visibleHero = hero.find(validLink);
+  const visibleBanners = banners.filter(validLink);
+  const slides = [visibleHero ? campaign(visibleHero) : heritage, ...visibleBanners.slice(0, 2).map(campaign)];
   if (slides.length === 1) slides.push(wedding, seasonal);
   const story = stories.find(e => e.slug === "our-story") ?? stories[0];
-  const features = [banners[0] ? campaign(banners[0]) : wedding, banners[1] ? campaign(banners[1]) : seasonal];
+  const features = [visibleBanners[0] ? campaign(visibleBanners[0]) : wedding, visibleBanners[1] ? campaign(visibleBanners[1]) : seasonal];
   return <Storefront>
       <Campaign slides={slides}/>
       <section id="categories" className={s.categories}>
         <Heading>Shop by Category</Heading>
-        <div className={s.tiles}>{categories.map(([id, name]) =>
+        <div className={s.tiles}>{categories.map(({slug: id, name}) =>
           <a href={categoryUrl(id)} key={id}>
-            <Image src={photo(id)} alt="" width={412} height={621} sizes={id === "full-shirts" ? "(max-width: 680px) 90vw, 18vw" : "(max-width: 680px) 46vw, 18vw"}/>
+            <Image src={photo(categoryArt(id))} alt="" width={412} height={621} sizes={id === "full-shirts" ? "(max-width: 680px) 90vw, 18vw" : "(max-width: 680px) 46vw, 18vw"}/>
             <span>{name}<Icon name="arrow"/></span>
           </a>)}</div>
+        {(!categories.length || roots.length > 5) && <Link className={s.more} href="/products">Browse the shop <Icon name="arrow"/></Link>}
       </section>
       {catalogue}
       <section id="collections" className={s.collections}>

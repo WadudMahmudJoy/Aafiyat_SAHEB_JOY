@@ -97,6 +97,30 @@ async function verify(){await seed();if(process.env.MEDIA_VERIFY_BROWSER_ONLY===
   assert.equal(rows.filter(row=>row.action==="category.update").length,1);
   assert(!JSON.stringify(rows).includes("TEST garment image"));
  });
+ await check("category hierarchy rejects invalid moves and inherits parent visibility",async()=>{
+  const {getPublicCategories}=await import("../src/lib/catalog");
+  const values={name:"Test child",slug:`child-${run}`,active:"true",sortOrder:"2",seoTitle:"",seoDescription:"",parentId:categoryId};
+  assert((await mutateCatalog(headers,form("createCategory",values))).ok);
+  const child=(await getPublicCategories()).find(c=>c.slug===values.slug)!;
+  assert.equal(child.parentId,categoryId);
+  const forbidden={...values,slug:`grandchild-${run}`,parentId:child.id};
+  assert(!(await mutateCatalog(headers,form("createCategory",forbidden))).ok);
+  const update=async(id:string,changes:Record<string,string>)=>mutateCatalog(headers,form("updateCategory",{
+    ...values,categoryId:id,version:await rev(id,"categories"),...changes,
+  }));
+  assert(!(await update(child.id,{parentId:child.id})).ok);
+  const root={name:"TEST media category",slug:`test-${run}`,sortOrder:"0",parentId:""};
+  assert(!(await update(categoryId,{...root,parentId:child.id})).ok);
+  assert((await update(categoryId,{...root,active:"false"})).ok);
+  assert(!(await getPublicCategories()).some(c=>c.id===child.id));
+  assert((await update(categoryId,root)).ok);
+  assert((await getPublicCategories()).some(c=>c.id===child.id));
+  assert((await update(child.id,{parentId:"",sortOrder:"1"})).ok);
+  assert.equal((await getPublicCategories()).find(c=>c.id===child.id)?.parentId,null);
+  const audit=await admin.query("SELECT summary FROM audit_logs WHERE action='category.update' AND entity_id=$1",[child.id]);
+  assert.equal(audit.rows[0].summary.fromParent,categoryId);
+  assert.equal(audit.rows[0].summary.toParent,null);
+ });
  await check("category edit races serialize with publication and cannot expose inactive-category products",async()=>{const race=await fixture();assert((await upload(race.id)).ok);const blocker=new Client({connectionString:process.env.INVENTORY_TEST_ADMIN_URL});await blocker.connect();await blocker.query("BEGIN");await blocker.query("SELECT id FROM products WHERE id=$1 FOR UPDATE",[race.id]);try{const pending=transition(race.id,"publish");await delay(100);const v=await rev(categoryId,"categories");const category=(await admin.query("SELECT name,slug FROM categories WHERE id=$1",[categoryId])).rows[0];assert((await mutateCatalog(headers,form("updateCategory",{categoryId,version:v,name:category.name,slug:category.slug,active:"false",sortOrder:"0",seoTitle:"",seoDescription:""}))).ok);await blocker.query("COMMIT");const r=await pending;assert(!r.ok);assert.equal(r.code,"INELIGIBLE");assert(!(await getPublicProducts()).items.some(p=>p.id===race.id));}finally{await blocker.query("ROLLBACK");await blocker.end();}await admin.query("UPDATE categories SET active=true WHERE id=$1",[categoryId]);});
  await check("variant edit and publishing use real competing PostgreSQL connections and parent-first serialization",async()=>{const race=await fixture();assert((await upload(race.id)).ok);const version=await rev(race.variantId,"product_variants"),sku=(await admin.query("SELECT sku FROM product_variants WHERE id=$1",[race.variantId])).rows[0].sku;const blocker=new Client({connectionString:process.env.INVENTORY_TEST_ADMIN_URL});await blocker.connect();await blocker.query("BEGIN");await blocker.query("SELECT id FROM products WHERE id=$1 FOR UPDATE",[race.id]);try{const edit=saveDraftVariant(headers,race.id,race.variantId,version,{sku,sizeCode:"large",sizeLabel:"Large",colorCode:"gold",colorLabel:"Gold",price:"0.00"}),publish=transition(race.id,"publish");let observed=false;for(let i=0;i<60;i++){const rows=(await monitor.query("SELECT pid FROM pg_stat_activity WHERE datname=$1 AND usename='receiving_runtime' AND wait_event_type='Lock'",[database])).rows;if(new Set(rows.map((r:{pid:number})=>r.pid)).size>=2){observed=true;break;}await delay(20);}assert(observed);await blocker.query("COMMIT");const [e,p]=await Promise.all([edit,publish]);assert(e.ok!==p.ok);if(p.ok)assert(!e.ok);else assert.equal(p.code,"INELIGIBLE");}finally{await blocker.query("ROLLBACK");await blocker.end();}});
  await check("draft metadata edit racing publication retains eligibility and cannot overwrite active metadata",async()=>{const race=await fixture();assert((await upload(race.id)).ok);const version=await rev(race.id),slug=(await admin.query("SELECT slug FROM products WHERE id=$1",[race.id])).rows[0].slug;const [edit,publish]=await Promise.all([updateDraftProduct(headers,race.id,version,{name:"TEST edited",slug,categoryId,description:"TEST description",seoTitle:"",seoDescription:""}),transition(race.id,"publish",version)]);assert(!(edit.ok&&publish.ok));});

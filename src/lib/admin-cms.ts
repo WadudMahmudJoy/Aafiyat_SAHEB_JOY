@@ -1,3 +1,4 @@
+import { visibleCategorySql, visibleCategory } from "@/lib/category-visibility";
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@/generated/prisma/client";
@@ -25,7 +26,7 @@ async function checkReferences(tx:Tx,products:string[],categories:string[],publi
  // Lock in stable product then category order, independent of editorial order.
  if(products.length){
   const rows=await tx.$queryRaw<{eligible:boolean}[]>`
-   SELECT (p.lifecycle='active' AND p.archived_at IS NULL AND c.active
+   SELECT (p.lifecycle='active' AND p.archived_at IS NULL AND ${visibleCategorySql}
     AND EXISTS(SELECT 1 FROM product_variants v WHERE v.product_id=p.id AND v.active AND v.archived_at IS NULL AND v.currency='BDT' AND v.price_minor>0)
     AND EXISTS(SELECT 1 FROM product_media m JOIN media_assets a ON a.id=m.asset_id WHERE m.product_id=p.id AND a.state='ready')) AS eligible
    FROM products p JOIN categories c ON c.id=p.category_id
@@ -35,7 +36,7 @@ async function checkReferences(tx:Tx,products:string[],categories:string[],publi
  }
  if(categories.length){
   const rows=await tx.$queryRaw<{active:boolean}[]>`
-   SELECT active FROM categories WHERE id IN (${Prisma.join(categories.map(id=>Prisma.sql`${id}::uuid`))})
+   SELECT ${visibleCategorySql} AS active FROM categories c WHERE id IN (${Prisma.join(categories.map(id=>Prisma.sql`${id}::uuid`))})
    ORDER BY id FOR SHARE`;
   if(rows.length!==categories.length||published&&rows.some(c=>!c.active))throw new BusinessInputError();
  }
@@ -97,12 +98,12 @@ export async function publicCms(kind:CmsKind,slug?:string){
  const fields={id:true,slug:true,name:true} as const;
  const [products,categories]=await Promise.all([
   productIds.length?prisma.product.findMany({
-   where:{id:{in:productIds},lifecycle:"active",archivedAt:null,category:{active:true},
+   where:{id:{in:productIds},lifecycle:"active",archivedAt:null,category:visibleCategory,
     gallery:{some:{asset:{state:"ready"}}},
     variants:{some:{active:true,archivedAt:null,priceMinor:{gt:BigInt(0)},currency:"BDT"}}},
    select:fields,
   }):[],
-  categoryIds.length?prisma.category.findMany({where:{id:{in:categoryIds},active:true},select:fields}):[],
+  categoryIds.length?prisma.category.findMany({where:{id:{in:categoryIds},...visibleCategory},select:fields}):[],
  ]);
  const byProduct=new Map(products.map(p=>[p.id,p]));
  const byCategory=new Map(categories.map(c=>[c.id,c]));

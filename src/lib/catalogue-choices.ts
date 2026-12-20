@@ -1,13 +1,14 @@
 import "server-only";
+import { visibleCategory } from "./category-visibility";
 import { prisma } from "./prisma";
 import { requireAdminPermission } from "./admin-authorization";
 import { identifier } from "./media-validation";
 
-export type ChoiceKind = "draft" | "filter" | "variant" | "products" | "categories";
+export type ChoiceKind = "parent" | "draft" | "filter" | "variant" | "products" | "categories";
 export type Choice = { id: string; label: string };
 
 export async function catalogueChoices(headers: Headers, kind: ChoiceKind, search: string, cursor: string, productId?: string) {
-  if (!["draft","filter","variant","products","categories"].includes(kind) ||
+  if (!["parent","draft","filter","variant","products","categories"].includes(kind) ||
       typeof search !== "string" || search.length > 100 || typeof cursor !== "string") throw new Error("Invalid selection.");
   const cms = kind === "products" || kind === "categories";
   await requireAdminPermission(cms ? "content:manage" : kind === "filter" ? "catalog:read" : "catalog:write", headers);
@@ -26,7 +27,7 @@ export async function catalogueChoices(headers: Headers, kind: ChoiceKind, searc
     choices = variants.map(v => ({ id: v.id, label: v.sku }));
   } else if (kind === "products") {
     const products = await prisma.product.findMany({
-      where: { id, lifecycle: "active", archivedAt: null, category: { active: true },
+      where: { id, lifecycle: "active", archivedAt: null, category: visibleCategory,
         variants: { some: { active: true, archivedAt: null, currency: "BDT", priceMinor: { gt: BigInt(0) } } },
         gallery: { some: { asset: { state: "ready" } } },
         ...(query && { OR: [{ name: match }, { slug: match }] }) },
@@ -35,7 +36,8 @@ export async function catalogueChoices(headers: Headers, kind: ChoiceKind, searc
     choices = products.map(p => ({ id: p.id, label: p.name + " / " + p.slug }));
   } else {
     const categories = await prisma.category.findMany({
-      where: { ...(cms && { active: true }), ...(query && { OR: [{ name: match }, { slug: match }] }) },
+      where: { ...(kind === "parent" && { parentId: null, ...(productId && { id: { not: identifier(productId) } }) }),
+        ...(cms && { AND: [visibleCategory] }), ...(query && { OR: [{ name: match }, { slug: match }] }) },
       orderBy: [{ sortOrder: "asc" }, { id: "asc" }], take,
       ...(after && { cursor: { id: after }, skip: 1 }),
       select: { id: true, name: true, slug: true, active: true },

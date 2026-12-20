@@ -1,28 +1,29 @@
+import { categoryTree } from "@/lib/catalog";
+import { Navigation } from "./shop-navigation";
 import { BagProvider, BagTrigger } from "./(shop)/bag-client";
 import Link from "next/link";
 import { Icon, Panel } from "./shop-controls";
 import s from "./shop.module.css";
 
-export const categories = [
-  ["panjabi", "Panjabi"], ["sherwani", "Sherwani"], ["t-shirts", "T-Shirts"],
-  ["half-shirts", "Half Shirts"], ["full-shirts", "Full Shirts"],
-];
+// Editorial artwork is optional and does not define catalogue membership.
+export function categoryArt(slug?: string) {
+  return slug && ["panjabi", "sherwani", "t-shirts", "half-shirts", "full-shirts"].includes(slug) ? slug : "detail";
+}
 export const categoryUrl = (slug: string) => "/categories/" + encodeURIComponent(slug);
 export const productUrl = (slug: string) => "/products/" + encodeURIComponent(slug);
 function Wordmark() {
   return <Link prefetch={false} className={s.logo} href="/" aria-label="Aafiyat SAHEB home">Aafiyat<span>SAHEB</span></Link>;
 }
-function Links() {
+async function Links() {
+  const roots = await categoryTree().catch(() => []);
   return <><Link prefetch={false} href="/products">Shop</Link><Link prefetch={false} href="/#catalogue">New Arrivals</Link>
-    {categories.map(([id, name]) => <a key={id} href={categoryUrl(id)}>{name}</a>)}</>;
+    {roots.slice(0, 5).map(({ slug, name }) => <a key={slug} href={categoryUrl(slug)}>{name}</a>)}</>;
 }
-function Header() {
-  return <header>
-    <Link prefetch={false} href="/#collections" className={s.announce}>Discover the season’s featured collections <Icon name="arrow"/></Link>
-    <div className={s.nav}>
-      <div className={s.menu}><Panel title="Menu" icon="menu"><Links/><Link prefetch={false} href="/#collections">Featured Collections</Link><a href="#service">Customer Service</a></Panel></div>
+async function Header() {
+  const roots = await categoryTree().catch(() => []);
+  return <header className={s.nav}>
+      <Navigation roots={roots}/>
       <Wordmark/>
-      <nav aria-label="Shop"><Links/></nav>
       <div className={s.tools}>
         <Panel title="Search" icon="search">
           <form action="/products" role="search">
@@ -34,13 +35,13 @@ function Header() {
         <Link className={s.account} href="/account/sign-in" prefetch={false} aria-label="Account"><Icon name="account"/></Link>
         <BagTrigger/>
       </div>
-    </div>
   </header>;
 }
 
 export function Storefront({ children }: { children: React.ReactNode }) {
   return <div id="top" className={s.shop}>
     <BagProvider>
+    <Link prefetch={false} href="/#collections" className={s.announce}>Discover the season’s featured collections <Icon name="arrow"/></Link>
     <Header/>
     <main>{children}</main>
     <footer className={s.footer}>

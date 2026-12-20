@@ -1,0 +1,35 @@
+.mobile {display:none}
+.desktop {min-width:0}
+.desktop>a,.more {white-space:nowrap}
+.branch {display:flex;align-items:center;min-width:0;position:relative}
+.branch>a {display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.branch>button[aria-expanded] {width:23px;flex:none}
+.branch>button svg {width:15px;transform:rotate(90deg)}
+.branch>button[aria-expanded=true] svg {transform:rotate(-90deg)}
+.dropdown {position:absolute;top:100%;left:-16px;min-width:215px;width:max-content;max-width:300px;max-height:60dvh;overflow:auto;overscroll-behavior:contain;background:var(--paper);border-top:2px solid var(--gold);box-shadow:0 12px 22px #30291924;padding:8px}
+.dropdown a {display:block;padding:12px}
+.dropdown a:hover {background:#f2ebde}
+.drawer {margin:0 auto 0 0;background:var(--paper);color:var(--ink);width:min(430px,100vw);max-width:none;height:100dvh;max-height:none;overflow:hidden}
+.drawer::backdrop {background:#1a170fa6}
+.sheet {display:flex;flex-direction:column;height:100%;padding:0 22px}
+.heading,.row,.tabs {display:flex;align-items:center;justify-content:space-between;flex:none}
+.heading {font:600 30px/1.2 House,Georgia,serif;padding:17px 0}
+.tabs button[role=tab] {width:50%;height:52px;letter-spacing:.15em;font:750 12px Shop,sans-serif;text-transform:uppercase;border-bottom:3px solid #e6dfd1;color:#615c50}
+.tabs button[aria-selected=true] {color:var(--ink);border-color:var(--gold)}
+.body {min-height:0;overflow-y:auto;overscroll-behavior:contain;font:600 16px/1.5 Shop,sans-serif;padding:12px 4px 32px;flex:1}
+.body:focus-visible {outline:2px solid var(--gold);outline-offset:-2px}
+.body a {display:block;padding:16px 0}
+.row>a {flex:1}
+.row button {font:400 24px/1 Shop,sans-serif;color:#815d26}
+.row,.body>a {border-bottom:1px solid #e4ddcf}
+.children {padding:6px 0 6px 18px}
+.children a {font-size:14px;font-weight:500;padding:13px 0}
+@media(max-width:1000px) {
+ .mobile {display:block;margin-left:-10px;margin-right:96px}
+}
+@media(max-width:680px) {
+ .mobile {margin-left:-5px;margin-right:64px}
+}
+@media(max-width:360px) {
+ .mobile {margin-right:14px}
+}

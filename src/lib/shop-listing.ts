@@ -1,3 +1,4 @@
+import { visibleCategorySql } from "@/lib/category-visibility";
 import "server-only";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "./prisma";
@@ -38,13 +39,13 @@ export async function browse(filters: Filters, limit = 12) {
              WHEN b.on_hand - b.reserved <= COALESCE(b.low_stock_threshold, settings.low_stock_threshold) THEN 1
              ELSE 2 END AS availability
       FROM products p
-      JOIN categories c ON c.id = p.category_id AND c.active
+      JOIN categories c ON c.id = p.category_id AND ${visibleCategorySql}
       JOIN product_variants v ON v.product_id = p.id AND v.active AND v.archived_at IS NULL
         AND v.currency = 'BDT' AND v.price_minor > 0
       LEFT JOIN inventory_balances b ON b.variant_id = v.id
       LEFT JOIN business_settings settings ON settings.id = true
       WHERE p.lifecycle = 'active' AND p.archived_at IS NULL
-        ${filters.category ? Prisma.sql`AND c.slug = ${filters.category}` : Prisma.empty}
+        ${filters.category ? Prisma.sql`AND (c.slug = ${filters.category} OR c.parent_id = (SELECT id FROM categories WHERE slug = ${filters.category}))` : Prisma.empty}
         ${filters.exclude ? Prisma.sql`AND p.slug <> ${filters.exclude}` : Prisma.empty}
         ${filters.q ? Prisma.sql`AND (p.name ILIKE ${match} OR c.name ILIKE ${match})` : Prisma.empty}
     ), summary AS (

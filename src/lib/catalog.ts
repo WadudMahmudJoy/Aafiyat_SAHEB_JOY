@@ -1,4 +1,6 @@
 import "server-only";
+import { cache } from "react";
+import { visibleCategory } from "./category-visibility";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { publicStockStatus } from "@/lib/business-rules";
@@ -41,7 +43,7 @@ const summarySelect = {
 const publicProductWhere = {
   lifecycle: "active",
   archivedAt: null,
-  category: { active: true },
+  category: visibleCategory,
   gallery: { some: { asset: { state: "ready" } } },
   variants: { some: { active: true, archivedAt: null, currency: "BDT", priceMinor: { gt: BigInt(0) } } },
 } satisfies Prisma.ProductWhereInput;
@@ -62,13 +64,24 @@ export function getPublicStockStatus(
   return publicStockStatus(balance,defaultThreshold);
 }
 
-export async function getPublicCategories(): Promise<PublicCategory[]> {
-  return prisma.category.findMany({
-    where: { active: true },
-    orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-    select: categorySelect,
-  });
-}
+// Shared by the storefront and listing within one server render only.
+export const getPublicCategories = cache(async () => prisma.category.findMany({
+  where: visibleCategory,
+  orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+  select: { ...categorySelect, parentId: true },
+}));
+
+export const categoryTree = cache(async () => {
+  const rows = await getPublicCategories();
+  const children = new Map<string, { name: string; slug: string }[]>();
+  for (const { parentId, name, slug } of rows) {
+    if (!parentId) continue;
+    if (!children.has(parentId)) children.set(parentId, []);
+    children.get(parentId)!.push({ name, slug });
+  }
+  return rows.filter(row => !row.parentId).map(({ id, name, slug }) =>
+    ({ name, slug, children: children.get(id) ?? [] }));
+});
 
 export async function getPublicProducts(
   options: { categorySlug?: string; cursor?: string; limit?: number; search?: string; newest?: boolean } = {},
@@ -98,8 +111,8 @@ export async function getPublicProducts(
       ...(search ? { OR: [{ name: match }, { category: { name: match } }] } : {}),
       ...(options.cursor === undefined ? {} : { id: { gt: options.cursor } }),
       category: {
-        active: true,
-        ...(options.categorySlug === undefined ? {} : { slug: normalizedSlug(options.categorySlug) }),
+        ...visibleCategory,
+        ...(options.categorySlug === undefined ? {} : { AND: [{ OR: [{ slug: normalizedSlug(options.categorySlug) }, { parent: { slug: normalizedSlug(options.categorySlug) } }] }] }),
       },
     },
     // Immutable UUID ordering avoids timestamp precision and deleted-anchor problems.

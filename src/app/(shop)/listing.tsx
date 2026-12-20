@@ -3,7 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPublicCategories } from "@/lib/catalog";
 import { browse } from "@/lib/shop-listing";
-import { categories, categoryUrl } from "../storefront";
+import { categoryArt, categoryUrl } from "../storefront";
 import { Icon } from "../shop-controls";
 import { Cards, Crumbs } from "./cards";
 import s from "./catalogue.module.css";
@@ -22,7 +22,7 @@ export async function Listing({ slug, query }: { slug?: string; query: Query }) 
   const result = await browse({ category: slug, q, sort, page, available });
   const params = new URLSearchParams({ sort, ...(q && { q }), ...(available && { available: "yes" }) });
   const pageUrl = (n: number) => path + "?" + params + "&page=" + n;
-  const art = categories.some(([id]) => id === slug) ? slug : "detail";
+  const art = categoryArt(active.find(c => c.id === category?.parentId)?.slug ?? slug);
   return <section className={s.wrap}>
     <Crumbs category={category}/>
     <div className={s.mast} data-category={!!category}>
@@ -32,8 +32,8 @@ export async function Listing({ slug, query }: { slug?: string; query: Query }) 
     </div>
     <nav className={s.categories} aria-label="Categories">
       <Link aria-current={!category ? "page" : undefined} href="/products">Shop all</Link>
-      {active.map(c => <Link key={c.id} aria-current={category?.id === c.id ? "page" : undefined}
-        prefetch={false} href={categoryUrl(c.slug)}>{categories.find(([id]) => id === c.slug)?.[1] || c.name}</Link>)}
+      {active.filter(c => !c.parentId || c.parentId === (category?.parentId ?? category?.id)).map(c => <Link key={c.id} aria-current={category?.id === c.id ? "page" : undefined}
+        prefetch={false} href={categoryUrl(c.slug)}>{c.name}</Link>)}
     </nav>
     <form className={s.filters} key={params.toString()} action={path}>
       <label className={s.search}><Icon name="search"/><input aria-label="Search collection" name="q" type="search"

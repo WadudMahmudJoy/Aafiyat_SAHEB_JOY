@@ -1,3 +1,4 @@
+import { visibleCategorySql } from "@/lib/category-visibility";
 import "server-only";
 import { auditCatalogue, changedFields } from "./catalogue-audit";
 import { randomUUID } from "node:crypto";
@@ -19,7 +20,7 @@ async function parent(tx:Tx,id:string,expected?:string){const [p]=await tx.$quer
 async function advance(tx:Tx,id:string){await tx.$executeRaw`UPDATE products SET updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=${id}::uuid`;}
 function editable(lifecycle:string){if(!["draft","active","discontinued"].includes(lifecycle))reject("INELIGIBLE","Archived products cannot be changed.");}
 async function eligibility(tx:Tx,p:{id:string;categoryId:string},locks=false){
- const categories=locks?await tx.$queryRaw<{active:boolean}[]>`SELECT active FROM categories WHERE id=${p.categoryId}::uuid FOR SHARE`:await tx.$queryRaw<{active:boolean}[]>`SELECT active FROM categories WHERE id=${p.categoryId}::uuid`;
+ const categories=locks?await tx.$queryRaw<{active:boolean}[]>`SELECT ${visibleCategorySql} AS active FROM categories c WHERE id=${p.categoryId}::uuid FOR SHARE`:await tx.$queryRaw<{active:boolean}[]>`SELECT ${visibleCategorySql} AS active FROM categories c WHERE id=${p.categoryId}::uuid`;
  const variants=await tx.$queryRaw<{id:string;active:boolean;price:bigint;currency:string;archived:boolean}[]>(Prisma.sql`SELECT id,active,price_minor AS price,currency,archived_at IS NOT NULL AS archived FROM product_variants WHERE product_id=${p.id}::uuid ORDER BY id ${locks?Prisma.sql`FOR UPDATE`:Prisma.empty}`);
  const images=await tx.$queryRaw<{id:string}[]>(Prisma.sql`SELECT a.id FROM product_media m JOIN media_assets a ON a.id=m.asset_id WHERE m.product_id=${p.id}::uuid AND a.state='ready' ORDER BY a.id ${locks?Prisma.sql`FOR SHARE OF a`:Prisma.empty}`);
  const reasons:string[]=[];if(categories[0]?.active!==true)reasons.push("An active category is required.");if(!variants.some(v=>v.active&&!v.archived&&v.currency.trim()==="BDT"&&v.price>BigInt(0)))reasons.push("An active, unarchived variant with positive BDT pricing is required.");if(!images.length)reasons.push("At least one verified ready image is required.");return reasons;
@@ -48,21 +49,30 @@ async function upload(headers:Headers,form:FormData,actor:string){
 export async function mutateCatalog(headers:Headers,form:FormData):Promise<CatalogResult>{try{
  const principal=await writer(headers);const operation=form.get("operation");if(operation==="upload")return await upload(headers,form,principal.adminUserId);
  if(operation==="createCategory"||operation==="updateCategory"){
-  const edit=operation==="updateCategory",v=strictFields(form,["operation","name","slug","active","sortOrder","seoTitle","seoDescription",...(edit?["categoryId","version"]:[])]);
+  const edit=operation==="updateCategory",v=strictFields(form,["operation",...(form.has("parentId")?["parentId"]:[]),"name","slug","active","sortOrder","seoTitle","seoDescription",...(edit?["categoryId","version"]:[])]);
   const name=normalized(v.name,120,true),slug=normalized(v.slug,100,true).toLowerCase(),seoTitle=normalized(v.seoTitle,70),seoDescription=normalized(v.seoDescription,160);if(!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)||!["true","false"].includes(String(v.active))||typeof v.sortOrder!=="string"||!/^\d{1,7}$/.test(v.sortOrder)||Number(v.sortOrder)>1000000)reject();const data={name,slug,active:v.active==="true",sortOrder:Number(v.sortOrder),seoTitle:seoTitle||null,seoDescription:seoDescription||null};
-  await transaction(async tx=>{if(!edit){
-    const created=await tx.category.create({data,select:{id:true}});
-    await auditCatalogue(tx,principal.adminUserId,"category.create",created.id,{active:data.active,toOrder:data.sortOrder});
+  const proposed = v.parentId === undefined ? undefined : v.parentId === "" ? null : identifier(v.parentId);
+  await transaction(async tx=>{
+  if(proposed){
+    const roots=await tx.$queryRaw<{id:string}[]>`SELECT id FROM categories WHERE id=${proposed}::uuid AND parent_id IS NULL FOR UPDATE`;
+    if(!roots.length || proposed===v.categoryId)reject("INELIGIBLE","Select a different top-level category.");
+  }
+  if(!edit){
+    const created=await tx.category.create({data:{...data,parentId:proposed??null},select:{id:true}});
+    await auditCatalogue(tx,principal.adminUserId,"category.create",created.id,{...(proposed && {toParent:proposed}),active:data.active,toOrder:data.sortOrder});
     return;
   }
   const id=identifier(v.categoryId),expected=revision(v.version);const [row]=await tx.$queryRaw<{version:string}[]>`SELECT to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version FROM categories WHERE id=${id}::uuid FOR UPDATE`;if(!row||row.version!==expected)reject("CONFLICT","This category changed. Reload before saving.");
   const before=await tx.category.findUniqueOrThrow({where:{id},select:{
-    name:true,slug:true,active:true,sortOrder:true,seoTitle:true,seoDescription:true,
+    parentId:true,name:true,slug:true,active:true,sortOrder:true,seoTitle:true,seoDescription:true,
   }});
-  const changed=changedFields(before,data);
-  await tx.$executeRaw`UPDATE categories SET name=${name},slug=${slug},active=${data.active},sort_order=${data.sortOrder},seo_title=${data.seoTitle},seo_description=${data.seoDescription},updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=${id}::uuid`;
+  const parentId=proposed===undefined?before.parentId:proposed;
+  if(parentId && await tx.category.findFirst({where:{parentId:id},select:{id:true}}))
+    reject("INELIGIBLE","Move the subcategories before changing this parent.");
+  const changed=changedFields(before,{...data,parentId});
+  await tx.$executeRaw`UPDATE categories SET parent_id=${parentId}::uuid,name=${name},slug=${slug},active=${data.active},sort_order=${data.sortOrder},seo_title=${data.seoTitle},seo_description=${data.seoDescription},updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=${id}::uuid`;
   await auditCatalogue(tx,principal.adminUserId,"category.update",id,{
-    changed,...(changed.includes("active")&&{active:data.active}),
+    changed,...(changed.includes("parentId")&&{fromParent:before.parentId,toParent:parentId}),...(changed.includes("active")&&{active:data.active}),
     ...(changed.includes("sortOrder")&&{fromOrder:before.sortOrder,toOrder:data.sortOrder}),
   });
   });return {ok:true,message:"Category saved. Reload to see current metadata."};
@@ -128,7 +138,7 @@ export async function getProductControls(headers:Headers,value:string,after?:unk
  const [schema]=await prisma.$queryRaw<{available:boolean}[]>`SELECT to_regclass('public.media_assets') IS NOT NULL AS available`;if(!schema.available)return {dashboard,product,available:false as const,canWrite:false,gallery:[],variants:[],reasons:["Media schema awaits separately authorized deployment."],events:[],nextCursor:null,storage:storageConfigured()};
  const data=await transaction(async tx=>{const gallery=await tx.productMedia.findMany({where:{productId:id,asset:{state:"ready"}},orderBy:{sortOrder:"asc"},select:{id:true,assetId:true,altText:true,variantId:true,variant:{select:{sku:true}},isCover:true,sortOrder:true}});const variants=await tx.productVariant.findMany({where:{productId:id,archivedAt:null},orderBy:{id:"asc"},take:25,select:{id:true,sku:true}});const reasons=await eligibility(tx,product);const events=await tx.$queryRaw<{id:string;fromState:string;toState:string;actor:string;createdAt:string}[]>`SELECT e.id,e.from_state AS "fromState",e.to_state AS "toState",u.name AS actor,to_char(e.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt" FROM product_lifecycle_events e JOIN admin_users a ON a.id=e.actor_admin_id JOIN auth_users u ON u.id=a.user_id WHERE e.product_id=${id}::uuid AND (${cursor}::uuid IS NULL OR (e.created_at,e.id)<(SELECT created_at,id FROM product_lifecycle_events WHERE product_id=${id}::uuid AND id=${cursor}::uuid)) ORDER BY e.created_at DESC,e.id DESC LIMIT 21`;return {gallery,variants,reasons,events:events.slice(0,20),nextCursor:events.length>20?events[19].id:null};});return {dashboard,product,available:true as const,canWrite:hasAdminPermission(dashboard.role,"catalog:write"),...data,storage:storageConfigured()};
 }
-export async function getCategoryControls(headers:Headers,cursor?:unknown){const dashboard=await getAdminDashboard(headers,"catalog:read"),after=cursor===undefined?null:identifier(cursor);const rows=await prisma.$queryRaw<{id:string;name:string;slug:string;active:boolean;sortOrder:number;seoTitle:string|null;seoDescription:string|null;version:string}[]>`SELECT id,name,slug,active,sort_order AS "sortOrder",seo_title AS "seoTitle",seo_description AS "seoDescription",to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version FROM categories WHERE (${after}::uuid IS NULL OR id>${after}::uuid) ORDER BY id LIMIT 26`;return {dashboard,canWrite:hasAdminPermission(dashboard.role,"catalog:write"),items:rows.slice(0,25),nextCursor:rows.length>25?rows[24].id:null};}
+export async function getCategoryControls(headers:Headers,cursor?:unknown){const dashboard=await getAdminDashboard(headers,"catalog:read"),after=cursor===undefined?null:identifier(cursor);const rows=await prisma.$queryRaw<{parentId:string|null;parentName:string|null;id:string;name:string;slug:string;active:boolean;sortOrder:number;seoTitle:string|null;seoDescription:string|null;version:string}[]>`SELECT parent_id AS "parentId",(SELECT name FROM categories r WHERE r.id=categories.parent_id) AS "parentName",id,name,slug,active,sort_order AS "sortOrder",seo_title AS "seoTitle",seo_description AS "seoDescription",to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS version FROM categories WHERE (${after}::uuid IS NULL OR id>${after}::uuid) ORDER BY id LIMIT 26`;return {dashboard,canWrite:hasAdminPermission(dashboard.role,"catalog:write"),items:rows.slice(0,25),nextCursor:rows.length>25?rows[24].id:null};}
 
 // Explicit maintenance primitive, not an automatic job. Product -> asset locks;
 // deletion tombstones prevent any new reference while object I/O is in progress.

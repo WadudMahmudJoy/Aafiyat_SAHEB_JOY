@@ -1,3 +1,4 @@
+import { visibleCategorySql } from "@/lib/category-visibility";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -21,7 +22,7 @@ async function quote(items: Map<string, number>) {
       s.free_shipping_threshold_minor AS threshold, s.exchange_days AS days
     FROM product_variants v
     JOIN products p ON p.id = v.product_id AND p.lifecycle = 'active' AND p.archived_at IS NULL
-    JOIN categories c ON c.id = p.category_id AND c.active
+    JOIN categories c ON c.id = p.category_id AND ${visibleCategorySql}
     JOIN inventory_balances b ON b.variant_id = v.id AND b.on_hand > b.reserved
     JOIN business_settings s ON s.id = true
     JOIN LATERAL (

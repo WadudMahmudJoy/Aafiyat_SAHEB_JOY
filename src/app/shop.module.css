@@ -12,17 +12,20 @@
 .announce,.nav,.nav nav,.tools,.nav button,.logo span,.cta,.controls,.controls button,.heading,.more,.panel form,.kicker,.tiles span,.collections span{display:flex;align-items:center}
 .announce{background:#20211d;color:#fffbef;height:35px;justify-content:center;gap:14px;letter-spacing:.08em;font-size:12px}
 .announce svg{width:17px;color:#e2c590}
+.nav{position:sticky;top:0;z-index:50;background:var(--paper);box-shadow:0 1px #36291418}
+.nav>.logo,.nav>.tools{flex:none}
+@media(min-width:1001px){.nav>.logo{order:-1}}
+.shop :is([id],a,button,input,summary,select,textarea){scroll-margin-top:96px}
 .nav{justify-content:space-between;padding:0 var(--edge);height:88px;gap:25px}
 .logo{font-size:41px;letter-spacing:-.055em;display:inline-block;text-align:center;padding-bottom:5px}
 .logo span{justify-content:center;color:#956d32;font:750 10px/1 Shop,sans-serif;letter-spacing:.37em;margin-top:4px;gap:7px}
 .logo span:after,.logo span:before{content:"";width:17px;height:1px;background:currentColor}
 .logo span:after{margin-left:-3px}
-.nav nav{font-size:14px;font-weight:600;gap:clamp(18px,2.2vw,46px)}
+.nav nav{font-size:14px;font-weight:600;gap:clamp(12px,1.45vw,38px)}
 .account{display:grid;place-items:center}
 .account:hover{color:var(--gold)}
 .nav button,.close,.account{justify-content:center;width:44px;height:44px}
 .tools{margin-right:-10px;gap:4px}
-.menu{display:none}
 .hero,.tiles a,.collections a,.story>div:first-child{position:relative;isolation:isolate;overflow:hidden;background:#30281d;color:var(--paper)}
 .hero{height:clamp(465px,40vw,820px);display:flex;align-items:center;padding:0 9.4%}
 .hero>img,.collections img,.story img{z-index:-2;object-fit:cover;object-position:73% top}
@@ -98,7 +101,6 @@
 .panel a{display:block;padding:10px 0;border-bottom:1px solid #e4dfd6}
 @media(max-width:1000px){
  .nav{height:76px}
- .menu{display:block;margin-left:-10px;margin-right:96px}
  .nav nav{display:none}
  .heroText{max-width:60%}
  .hero{padding:0 6%}
@@ -116,8 +118,7 @@
  .tools{gap:0;margin-right:-5px}
  .tools button,.account{width:36px}
  .nav .panel button{width:44px}
- .tools svg,.menu svg{width:21px}
- .menu{margin-left:-5px;margin-right:64px}
+ .tools svg,.nav>div>button svg{width:21px}
  .hero{height:clamp(505px,126vw,660px);align-items:flex-end;padding:0 6% 88px}
  .hero>img{object-position:74% top}
  .hero:before{background:linear-gradient(0deg,#120e08df,#190e0777 41%,transparent 77%)}
@@ -148,7 +149,6 @@
  .footer>div:first-child,.footer>div:last-of-type{grid-column:1/-1}
 }
 @media(max-width:350px){
- .menu{margin-right:14px}
  .announce{letter-spacing:0}
 }
 @media(prefers-reduced-motion:reduce){.shop :is(a,button,img){transition:none}}

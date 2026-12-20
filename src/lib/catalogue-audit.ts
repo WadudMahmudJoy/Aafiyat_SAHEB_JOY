@@ -8,7 +8,7 @@ export const catalogueActions = [
 ] as const;
 
 export const catalogueFields = [
-  "name", "slug", "categoryId", "description", "seoTitle", "seoDescription",
+  "name", "slug", "parentId", "categoryId", "description", "seoTitle", "seoDescription",
   "active", "sortOrder", "sku", "sizeCode", "sizeLabel", "colorCode", "colorLabel",
   "priceMinor", "altText", "variantId", "isCover", "lifecycle",
 ] as const;
@@ -30,6 +30,8 @@ type Summary = {
   toState?: string;
   fromOrder?: number;
   toOrder?: number;
+  fromParent?: string | null;
+  toParent?: string | null;
   fromVariant?: string | null;
   toVariant?: string | null;
   previousCover?: string;
