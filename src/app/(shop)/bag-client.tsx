@@ -233,6 +233,71 @@ export function BagContents({ compact = false }) {
   </>;
 }
 
+function validateDetail(input: HTMLInputElement | HTMLTextAreaElement) {
+  const value = input.value.trim();
+  input.setCustomValidity("");
+  if (input.required && !value) return "This field is required.";
+  if (input.validity.typeMismatch) return "Enter a valid email address or leave this blank.";
+  if (input.type === "tel" && !/^\+?[0-9০-৯]{7,15}$/.test(value.replace(/[\s()-]/g, ""))) {
+    return "Enter a phone number with 7 to 15 digits.";
+  }
+  return "";
+}
+
+function CustomerDetails() {
+  // Keep values in the browser. No submit target, persistence or address lookup.
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  function validation(name: string) {
+    function check(input: HTMLInputElement | HTMLTextAreaElement, touched: boolean) {
+      const message = validateDetail(input);
+      input.setCustomValidity(message);
+      if (touched || errors[name]) setErrors(previous => ({ ...previous, [name]: message }));
+    }
+    return {
+      id: name, name, "aria-invalid": !!errors[name],
+      "aria-describedby": errors[name] ? name + "-error" : undefined,
+      onInput: (event: React.FormEvent<HTMLInputElement | HTMLTextAreaElement>) => check(event.currentTarget, false),
+      onBlur: (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => check(event.currentTarget, true),
+    };
+  }
+  function feedback(name: string) {
+    return errors[name] && <span className={s.error} id={name + "-error"} role="alert">{errors[name]}</span>;
+  }
+  return <div className={s.guest}>
+    <h2>Customer Details</h2>
+    <p>Continue as a guest. <Link className={s.text} href="/account/sign-in">Sign in</Link> or{" "}
+      <Link className={s.text} href="/account/register">Register</Link> (preview only).</p>
+    <div className={s.fields}>
+      <div>
+        <label htmlFor="fullName">Full name</label>
+        <input {...validation("fullName")} type="text" autoComplete="name" autoCapitalize="words" required maxLength={120}/>
+        {feedback("fullName")}
+      </div>
+      <div>
+        <label htmlFor="phone">Phone number</label>
+        <input {...validation("phone")} type="tel" inputMode="tel" autoComplete="tel" required maxLength={32}/>
+        {feedback("phone")}
+      </div>
+      <div>
+        <label htmlFor="email">Email address (optional)</label>
+        <input {...validation("email")} type="email" inputMode="email" autoComplete="email" maxLength={254}/>
+        {feedback("email")}
+      </div>
+      <div>
+        <label htmlFor="address">Full delivery address</label>
+        <textarea {...validation("address")} autoComplete="street-address" required rows={2} maxLength={500}
+          placeholder="House, street, area, city or district"/>
+        {feedback("address")}
+      </div>
+    </div>
+    <fieldset className={s.methods}>
+      <legend>Payment method</legend>
+      <label><input type="radio" name="paymentMethod" value="cod" defaultChecked/>Cash on Delivery (COD)</label>
+      <label><input type="radio" name="paymentMethod" value="sslcommerz"/>Pay online — SSLCOMMERZ</label>
+    </fieldset>
+  </div>;
+}
+
 export function Checkout({ direct }: { direct?: Item }) {
   const { quote, busy, error } = useBag();
   const [instant, setInstant] = useState<Quote | null>(null);
@@ -263,24 +328,7 @@ export function Checkout({ direct }: { direct?: Item }) {
   if (!direct && !error && !current.lines.length) return <Empty/>;
   if (!current.summary || (!direct && error)) return <p role="alert">Unable to confirm this selection. <Link className={s.text} href={direct ? "/products" : "/bag"}>Review items</Link></p>;
   return <div className={s.grid}>
-    <div className={s.guest}>
-      <h2>Guest details</h2>
-      <p>Continue as a guest. <Link className={s.text} href="/account/sign-in">Sign in</Link> or{" "}
-        <Link className={s.text} href="/account/register">Register</Link> (preview only).</p>
-      <div className={s.fields}>
-        <label>Full name<input autoComplete="name" required maxLength={120}/></label>
-        <label>Phone number<input type="tel" autoComplete="tel" required maxLength={32}/></label>
-        <label>Email address<input type="email" autoComplete="email" required maxLength={254}/></label>
-      </div>
-      <h2>Delivery</h2>
-      <div className={s.fields}>
-        <label>Delivery area<input autoComplete="address-level2" placeholder="City or district" required maxLength={120}/></label>
-        <label>Delivery address<textarea autoComplete="street-address" required rows={2} maxLength={500}/></label>
-        <label>Order notes (optional)<textarea rows={2} maxLength={500}/></label>
-      </div>
-      <h2>Payment</h2>
-      <label className={s.pay}><input type="radio" disabled/> SSLCOMMERZ · Coming soon</label>
-    </div>
+    <CustomerDetails/>
     <aside className={s.summary}>
       <div className={s.row}><h2>Order summary</h2><Link className={s.text} href="/bag">View bag</Link></div>
       {direct && <p>Buy Now includes only this selection. Your bag stays unchanged.</p>}
