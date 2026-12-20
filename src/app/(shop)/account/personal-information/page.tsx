@@ -1,10 +1,12 @@
+import { requireCustomer } from "@/lib/customer-session";
 import { Fields } from "../fields";
 import { Workspace } from "../workspace";
 
-export const metadata = { title: "Personal information" };
-
-export default function Profile() {
+export default async function Profile() {
+  const { customer } = await requireCustomer();
   return <Workspace title="Personal information">
-    <Fields fields={["name", "email", "phone"]} action="Save changes"/>
+    <p>Verified email · {customer.email}</p>
+    <Fields fields={["name","phone"]} mode="profile" action="Save changes"
+      defaults={{ name: customer.displayName, phone: customer.phone }}/>
   </Workspace>;
 }

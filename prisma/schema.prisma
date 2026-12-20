@@ -474,7 +474,7 @@ model AuditLog {
  @@map("audit_logs")
 }
 
-// Administrative foundation only. Customer authentication/claiming is not enabled.
+// A guest profile never confers customer account ownership.
 model Customer {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   displayName String @map("display_name")
@@ -492,6 +492,9 @@ model Customer {
 model CustomerAccount {
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   customerId String @unique @map("customer_id") @db.Uuid
+  passwordHash String? @map("password_hash")
+  sessions CustomerSession[]
+  addresses CustomerAddress[]
   identityIssuer String @map("identity_issuer")
   identitySubject String @map("identity_subject")
   verifiedAt DateTime? @map("verified_at") @db.Timestamptz(6)
@@ -645,4 +648,37 @@ model CheckoutLimit {
   expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
   @@index([expiresAt])
   @@map("checkout_limits")
+}
+
+model CustomerSession {
+  digest String @id
+  accountId String @map("account_id") @db.Uuid
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  account CustomerAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  @@index([accountId])
+  @@index([expiresAt])
+  @@map("customer_sessions")
+}
+
+model CustomerChallenge {
+  digest String @id
+  purpose String
+  email String
+  name String?
+  phone String?
+  passwordHash String? @map("password_hash")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  @@index([expiresAt])
+  @@index([email])
+  @@map("customer_challenges")
+}
+
+model CustomerAddress {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  accountId String @map("account_id") @db.Uuid
+  address String
+  primary Boolean @default(false) @map("is_default")
+  account CustomerAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  @@index([accountId])
+  @@map("customer_addresses")
 }

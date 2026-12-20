@@ -245,7 +245,10 @@ function validateDetail(input: HTMLInputElement | HTMLTextAreaElement) {
   return "";
 }
 
-function CustomerDetails({ free, cod, district, choose }: { free: boolean; cod: boolean; district?: District; choose: (v: District) => void }) {
+type Profile = { id: string; displayName: string; phone: string; email: string | null; addresses: { address: string; id: string }[] };
+
+function CustomerDetails({ profile, free, cod, district, choose }: { profile?: Profile; free: boolean; cod: boolean; district?: District; choose: (v?: District) => void }) {
+  const street = useRef<HTMLTextAreaElement>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   function validation(name: string) {
     function check(input: HTMLInputElement | HTMLTextAreaElement, touched: boolean) {
@@ -265,27 +268,38 @@ function CustomerDetails({ free, cod, district, choose }: { free: boolean; cod: 
   }
   return <div className={s.guest}>
     <h2>Customer Details</h2>
-    <p>Continue as a guest. <Link className={s.text} href="/account/sign-in">Sign in</Link> or{" "}
-      <Link className={s.text} href="/account/register">Register</Link> (preview only).</p>
+    {profile ? <p>Ordering as {profile.displayName}</p> : <p>Continue as a guest. <Link className={s.text} href="/account/sign-in">Sign in</Link> or{" "}
+      <Link className={s.text} href="/account/register">Register</Link>.</p>}
     <div className={s.fields}>
       <div>
         <label htmlFor="fullName">Full name</label>
-        <input {...validation("fullName")} type="text" autoComplete="name" autoCapitalize="words" required maxLength={120}/>
+        <input {...validation("fullName")} defaultValue={profile?.displayName ?? ""} type="text" autoComplete="name" autoCapitalize="words" required maxLength={120}/>
         {feedback("fullName")}
       </div>
       <div>
         <label htmlFor="phone">Phone number</label>
-        <input {...validation("phone")} type="tel" inputMode="tel" autoComplete="tel" required maxLength={32}/>
+        <input {...validation("phone")} defaultValue={profile?.phone ?? ""} type="tel" inputMode="tel" autoComplete="tel" required maxLength={32}/>
         {feedback("phone")}
       </div>
       <div>
         <label htmlFor="email">Email address (optional)</label>
-        <input {...validation("email")} type="email" inputMode="email" autoComplete="email" maxLength={254}/>
+        <input {...validation("email")} defaultValue={profile?.email ?? ""} type="email" inputMode="email" autoComplete="email" maxLength={254}/>
         {feedback("email")}
       </div>
       <div>
+        {!!profile?.addresses.length && <label>Saved address
+          <select defaultValue={profile.addresses[0].id} onChange={e => {
+            if (!street.current) return;
+            street.current.value = profile.addresses.find(a => a.id === e.target.value)?.address ?? "";
+            street.current.setCustomValidity("");
+            choose(undefined);
+          }}>
+            {profile.addresses.map(a => <option key={a.id} value={a.id}>{a.address}</option>)}
+            <option value="">Use another address</option>
+          </select>
+        </label>}
         <label htmlFor="address">Full delivery address</label>
-        <textarea {...validation("address")} autoComplete="street-address" required rows={2} maxLength={500}
+        <textarea ref={street} defaultValue={profile?.addresses[0]?.address} {...validation("address")} onChange={() => choose(undefined)} autoComplete="street-address" required rows={2} maxLength={500}
           placeholder="House, street, area, city or district"/>
         {feedback("address")}
       </div>
@@ -306,7 +320,7 @@ function CustomerDetails({ free, cod, district, choose }: { free: boolean; cod: 
   </div>;
 }
 
-export function Checkout({ direct }: { direct?: Item }) {
+export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile }) {
   const { quote, busy, error, refresh } = useBag();
   const [instant, setInstant] = useState<Quote | null>(null);
   useEffect(() => {
@@ -417,7 +431,7 @@ export function Checkout({ direct }: { direct?: Item }) {
       };
       sessionStorage.setItem(storage, JSON.stringify(attempt));
       void send(attempt, {
-        name: data.get("fullName"), phone: data.get("phone"), email: data.get("email"),
+        accountId: profile?.id, name: data.get("fullName"), phone: data.get("phone"), email: data.get("email"),
         address: data.get("address"), method: data.get("paymentMethod"),
         district: data.get("district") ?? undefined, revision: current.summary.revision,
       });
@@ -438,7 +452,7 @@ export function Checkout({ direct }: { direct?: Item }) {
   const summary = current.summary;
   const totals = delivery(summary, district);
   return <form method="post" onSubmit={submit} className={s.grid}>
-    <CustomerDetails key={String(summary.free) + String(summary.cod)} free={summary.free} cod={summary.cod} district={district} choose={setDistrict}/>
+    <CustomerDetails profile={profile} key={String(summary.free) + String(summary.cod)} free={summary.free} cod={summary.cod} district={district} choose={setDistrict}/>
     <aside className={s.summary}>
       <div className={s.row}><h2>Order summary</h2><Link className={s.text} href="/bag">View bag</Link></div>
       {direct && <p>Buy Now includes only this selection. Your bag stays unchanged.</p>}

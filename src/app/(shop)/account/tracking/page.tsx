@@ -16,8 +16,8 @@ const meanings = {
 export default function Tracking() {
   return <Workspace title="Order tracking">
     <div className={s.empty}>
-      <h3>Tracking is not yet available</h3>
-      <p>Delivery updates will require verified access to the order. A phone number or order number alone cannot unlock it.</p>
+      <h3>Delivery tracking is not yet available</h3>
+      <p>View the current fulfillment status in your order history.</p>
     </div>
     <h3>Fulfillment status guide</h3>
     <p>These are possible statuses, not updates for an order.</p>

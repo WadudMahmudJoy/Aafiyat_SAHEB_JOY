@@ -1,3 +1,5 @@
+import { customerSession, sessionKey } from "@/lib/customer-session";
+import { reply, limit } from "@/lib/storefront-limit";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -7,12 +9,12 @@ import { delivery } from "@/lib/delivery-classification";
 
 const text = (max: number) => z.string().trim().min(1).max(max).regex(/^[^<>\x00-\x08\x0b-\x1f\x7f]+$/);
 const phone = z.string().max(32).transform(value => value.trim()
-  .replace(/[০-৯]/g, c => String(c.charCodeAt(0) - 0x09e6))
+  .replace(/[à§¦-à§¯]/g, c => String(c.charCodeAt(0) - 0x09e6))
   .replace(/[\s()-]/g, "").replace(/^01(\d{9})$/, "+8801$1").replace(/^8801(\d{9})$/, "+8801$1"))
   .pipe(z.string().regex(/^\+[1-9]\d{6,14}$/));
 const requestKey = z.uuidv4();
 const checkout = z.strictObject({
-  key: requestKey, method: z.literal("cod"), items: schema, revision: z.string().regex(/^[a-f0-9]{64}$/),
+  accountId: z.uuid().optional(), key: requestKey, method: z.literal("cod"), items: schema, revision: z.string().regex(/^[a-f0-9]{64}$/),
   name: text(120), phone, address: text(500),
   email: z.union([z.literal(""), z.email().max(254)]).optional(),
   district: z.enum(["inside", "outside"]).optional(),
@@ -20,25 +22,6 @@ const checkout = z.strictObject({
 const lookup = z.strictObject({ key: requestKey, recover: z.literal(true) });
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const keyed = (value: string) => createHmac("sha256", process.env.BETTER_AUTH_SECRET!).update("cod:v1:" + value).digest("hex");
-
-function reply(status: number, body: object = {}, retry?: number) {
-  return Response.json(body, { status, headers: { "Cache-Control": "private, no-store",
-    ...(retry && { "Retry-After": String(retry) }) } });
-}
-
-// Shared, atomic fixed windows. Never store raw IPs or phone numbers in counters.
-async function limit(subject: string, seconds: number, max: number) {
-  const [row] = await prisma.$queryRaw<{attempts: number}[]>`
-    INSERT INTO checkout_limits AS l(bucket,attempts,expires_at)
-    VALUES (${keyed(subject)},1,now()+${seconds} * interval '1 second')
-    ON CONFLICT (bucket) DO UPDATE SET
-      attempts=CASE WHEN l.expires_at<=now() THEN 1 ELSE LEAST(l.attempts+1,${max}+1) END,
-      expires_at=CASE WHEN l.expires_at<=now() THEN excluded.expires_at ELSE l.expires_at END
-    RETURNING attempts`;
-  if (row.attempts > max) return reply(429, {}, seconds);
-  if (row.attempts === 1) await prisma.$executeRaw`DELETE FROM checkout_limits WHERE bucket IN
-    (SELECT bucket FROM checkout_limits WHERE expires_at < now() LIMIT 50 FOR UPDATE SKIP LOCKED)`;
-}
 
 const receipt = { orderNumber: true, totalMinor: true } as const;
 function success(order: { orderNumber: string; totalMinor: bigint }) {
@@ -78,6 +61,7 @@ export async function POST(request: Request) {
     const items = new Map(data.items.map(i => [i.id, i.quantity]));
     if (items.size !== data.items.length) return reply(400);
     const input = data;
+    const session = await sessionKey();
     const create = () => prisma.$transaction(async tx => {
       await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
       await tx.$executeRaw`SET LOCAL statement_timeout='5s'`;
@@ -86,10 +70,12 @@ export async function POST(request: Request) {
       const { shipping, payable } = delivery(summary, input.district);
       if (shipping === null || payable === null || BigInt(payable) > BigInt("9223372036854775807")) return null;
       const policy = rows[0];
-      const customer = await tx.customer.create({ data: { displayName: input.name, phone: input.phone, email: input.email || null } });
+      const owner = await customerSession(session, tx);
+      if (owner?.id !== input.accountId) return null;
+      const customer = owner ? { id: owner.customerId } : await tx.customer.create({ data: { displayName: input.name, phone: input.phone, email: input.email || null } });
       const created = await tx.order.create({ data: {
         checkoutKey, checkoutFingerprint: fingerprint, orderNumber: "AS-" + randomBytes(16).toString("hex").toUpperCase(),
-        customerId: customer.id, contactName: input.name, contactPhone: input.phone,
+        customerId: customer.id, ownerAccountId: owner?.id, contactName: input.name, contactPhone: input.phone,
         contactEmail: input.email || null, shippingAddress: input.address,
         subtotalMinor: BigInt(summary.subtotal), discountMinor: 0, shippingMinor: BigInt(shipping),
         taxMinor: 0, totalMinor: BigInt(payable), paymentMode: "cod", paymentStatus: "unpaid",

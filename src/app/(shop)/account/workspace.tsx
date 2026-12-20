@@ -1,6 +1,8 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Icon } from "../../shop-controls";
+import { Fields } from "./fields";
+import { requireCustomer } from "@/lib/customer-session";
 import s from "./account.module.css";
 
 const destinations = [
@@ -11,11 +13,12 @@ const destinations = [
   ["/account/tracking", "Order tracking"],
 ] as const;
 
-export function Workspace({ title, children }: { title: string; children: ReactNode }) {
+export async function Workspace({ title, children }: { title: string; children: ReactNode }) {
+  const account = await requireCustomer();
   return <>
     <div className={s.heading}>
-      <div><p className={s.kicker}>Customer preview</p><h1>My account</h1></div>
-      <Link className={s.link} href="/account/sign-in">Sign in <Icon name="arrow"/></Link>
+      <div><p className={s.kicker}>Welcome, {account.customer.displayName}</p><h1>My account</h1></div>
+      <Fields action="Sign out" mode="sign-out"/>
     </div>
     <div className={s.grid}>
       <nav className={s.nav} aria-label="Customer account">
@@ -26,7 +29,6 @@ export function Workspace({ title, children }: { title: string; children: ReactN
       </nav>
       <section className={s.content} aria-label={title}>
         <h2>{title}</h2>
-        <p className={s.notice}>You’re viewing a preview. Customer sign-in is unavailable. No private details are loaded or saved.</p>
         {children}
       </section>
     </div>

@@ -12,7 +12,7 @@ export default function Dashboard() {
       <Link href="/products">Shop menswear <Icon name="arrow"/></Link>
     </div>
     <div className={s.shortcuts}>
-      <Link href="/account/orders"><Icon name="bag"/><h3>Your orders</h3>Review the order history screen</Link>
+      <Link href="/account/orders"><Icon name="bag"/><h3>Your orders</h3>View your purchases</Link>
       <Link href="/account/personal-information"><Icon name="account"/><h3>Your profile</h3>Explore personal information</Link>
     </div>
   </Workspace>;

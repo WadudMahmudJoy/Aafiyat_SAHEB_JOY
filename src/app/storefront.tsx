@@ -32,7 +32,7 @@ async function Header() {
           </form>
           <Links/>
         </Panel>
-        <Link className={s.account} href="/account/sign-in" prefetch={false} aria-label="Account"><Icon name="account"/></Link>
+        <Link className={s.account} href="/account" prefetch={false} aria-label="Account"><Icon name="account"/></Link>
         <BagTrigger/>
       </div>
   </header>;
