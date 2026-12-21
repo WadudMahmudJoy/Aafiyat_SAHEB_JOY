@@ -1,23 +1,14 @@
 import Link from "next/link";
-import { notFound } from "next/navigation";
-import { requireCustomer } from "@/lib/customer-session";
-import { prisma } from "@/lib/prisma";
+import { privateOrder } from "@/lib/order-access";
+import { Timeline } from "../../tracking/timeline";
 import { Workspace } from "../../workspace";
 import { bdt } from "../../../money";
 import s from "../../account.module.css";
 
 export default async function Details({ searchParams }: { searchParams: Promise<{ ref?: string }> }) {
-  const account = await requireCustomer();
   const { ref } = await searchParams;
-  if (typeof ref !== "string" || !ref || ref.length > 64) notFound();
-  const order = await prisma.order.findFirst({
-    where: { orderNumber: ref, ownerAccountId: account.id, customerId: account.customerId },
-    select: { paymentStatus: true, paymentMode: true, fulfillmentStatus: true, subtotalMinor: true,
-      shippingMinor: true, discountMinor: true, taxMinor: true, totalMinor: true, shippingAddress: true,
-      items: { select: { productName: true, sizeLabel: true, colorLabel: true, quantity: true, totalMinor: true, id: true } } },
-  });
-  if (!order) notFound();
-  return <Workspace title="Order details">
+  const { order, guest } = await privateOrder(ref);
+  const content = <>
     <p className={s.notice}>{ref} · {order.fulfillmentStatus}</p>
     <p>{order.paymentMode === "cod" ? "Cash on delivery" : "Online"} · {order.paymentStatus}</p>
     <dl className={s.order}>
@@ -30,6 +21,11 @@ export default async function Details({ searchParams }: { searchParams: Promise<
       <div><dt>Total</dt><dd>{bdt(order.totalMinor)}</dd></div>
     </dl>
     <p>{order.shippingAddress}</p>
-    <Link className={s.link} href="/account/orders">Back to orders</Link>
-  </Workspace>;
+    <Link prefetch={false} className={s.link} href={"/documents?ref="+encodeURIComponent(order.orderNumber)}>Print order record / Save PDF</Link>
+    <Timeline order={order}/>
+    {!guest && <Link className={s.link} href="/account/orders">Back to orders</Link>}
+  </>;
+  return guest ? <section className={s.content}><h2>Guest order</h2>
+    <p>Private access on this browser for seven days or until the next guest order.</p>{content}</section>
+    : <Workspace title="Order details">{content}</Workspace>;
 }

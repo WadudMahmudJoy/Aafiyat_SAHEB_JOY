@@ -1,0 +1,16 @@
+.sheet { background:white; color:#27251f; font:15px/1.5 Arial,sans-serif; padding:clamp(16px,5vw,54px); max-width:850px; margin:auto; overflow-wrap:anywhere; }
+.sheet header,.sheet section,.sheet article,.sheet dl div { display:flex; justify-content:space-between; align-items:baseline; gap:14px; padding-block:12px; break-inside:avoid; }
+.sheet header { border-bottom:2px solid #a78240; flex-wrap:wrap; }
+.sheet strong,.sheet h1 { font:36px/1.1 Georgia,serif; letter-spacing:-1px; }
+.sheet h1 { margin:32px 0 4px; }
+.sheet h2 { font:700 13px Arial,sans-serif; text-transform:uppercase; letter-spacing:.08em; }
+.sheet section { margin-block:24px; }
+.sheet section div { flex:1; }
+.sheet article,.sheet footer { border-top:1px solid #cec6b7; padding-block:16px; }
+.sheet article>b,.sheet dd { flex-shrink:0; margin:0; }
+.sheet dl { max-width:360px; margin:20px 0 24px auto; break-inside:avoid; }
+.sheet dl div { padding:4px 0; }
+.sheet dl div:last-child { border-top:1px solid #a78240; font-weight:bold; }
+.sheet button { background:#25241e; color:white; border:0; padding:14px; cursor:pointer; }
+@media screen and (max-width:560px) { .sheet section { display:grid; } }
+@media print { .sheet { font-size:11pt; padding:0; } .sheet button { display:none; } }

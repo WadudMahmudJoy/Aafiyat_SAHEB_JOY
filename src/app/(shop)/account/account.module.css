@@ -86,3 +86,7 @@
   .order dd {text-align:left}
   .links {gap:6px 12px}
 }
+
+.timeline { padding:0 0 0 18px; margin:18px 6px; border-left:1px solid var(--gold); }
+.timeline li { margin-bottom:14px; line-height:1.55; padding-left:6px; }
+.timeline li::marker { color:var(--bronze); content:"\25CF"; }

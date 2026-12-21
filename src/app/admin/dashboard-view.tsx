@@ -1,3 +1,4 @@
+import { bdt } from "../(shop)/money";
 import type { AdminDashboardData } from "@/lib/admin-dashboard";
 import { useEffect, useRef, type ReactNode } from "react";
 import styles from "./dashboard.module.css";
@@ -86,6 +87,11 @@ export default function DashboardView({ dashboard, state, busy, onSignOut, onRet
             <div><h2 id="identity-heading">{dashboard.identity.name}</h2><p>{dashboard.identity.email}</p></div>
             <div className={styles.role}><span>{preview ? "Sample role" : "Authorized role"}</span><strong>{dashboard.roleLabel}</strong></div>
           </section>
+          {dashboard.metrics && <section><h2>Order operations</h2>
+            <dl className={styles.grid}>{Object.entries(dashboard.metrics).map(([label,value])=>
+              <div className={styles.area} key={label}><dt>{label}</dt>
+                <dd style={{margin:0,fontSize:"1.45rem"}}>{label==="COD outstanding"?bdt(value):value}</dd></div>)}</dl>
+          </section>}
           <section className={styles.notice} aria-labelledby="readiness-heading"><span aria-hidden="true">01</span><div><h2 id="readiness-heading">Your management foundation is ready.</h2><p>Use the available management areas below. Each area is shown according to your verified permissions.</p></div></section>
           <div className={styles.sectionHeading}><h2>Management areas</h2><p>Shown according to your authorized permissions.</p></div>
           {dashboard.areas.length ? <div className={styles.grid}>{dashboard.areas.map(area => <section className={styles.area} key={area.id} aria-labelledby={`area-${area.id}`}>

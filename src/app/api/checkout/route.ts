@@ -1,3 +1,4 @@
+import { authorizeGuest } from "@/lib/order-access";
 import { gateway } from "@/lib/sslcommerz";
 import { paymentReceipt, startPayment } from "@/lib/payments";
 import { customerSession, sessionKey } from "@/lib/customer-session";
@@ -27,11 +28,11 @@ const keyed = (value: string) => createHmac("sha256", process.env.BETTER_AUTH_SE
 
 const receipt = { id: true, paymentMode: true, ownerAccountId: true, orderNumber: true, totalMinor: true } as const;
 async function success(order: { id: string; paymentMode: string; ownerAccountId: string | null; orderNumber: string; totalMinor: bigint }, check = false) {
-  if (order.paymentMode === "online_prepaid") {
-    if (order.ownerAccountId && (await customerSession(await sessionKey()))?.id !== order.ownerAccountId) return reply(403);
-    return paymentReceipt(order, check);
-  }
-  return reply(200, { reference: order.orderNumber, payable: String(order.totalMinor) });
+  if (order.ownerAccountId && (await customerSession(await sessionKey()))?.id !== order.ownerAccountId) return reply(403);
+  const result = order.paymentMode === "online_prepaid" ? await paymentReceipt(order, check)
+    : reply(200, { reference: order.orderNumber, payable: String(order.totalMinor) });
+  if (!order.ownerAccountId && result.ok) authorizeGuest(result, order.orderNumber);
+  return result;
 }
 
 export async function POST(request: Request) {
@@ -94,7 +95,7 @@ export async function POST(request: Request) {
         shippingRuleSnapshot: { version: summary.version, boundary: "Dhaka district", declared: input.district ?? null,
           inside: String(policy.inside), outside: String(policy.outside), threshold: summary.threshold,
           enabled: summary.enabled, inclusive: summary.inclusive, free: summary.free },
-        policySnapshot: { version: summary.version, exchangeDays: summary.days, exchangeAnchor: policy.anchor, cod: !online, ...(online && { reservationMinutes: policy.minutes }) },
+        policySnapshot: { brand: policy.brand, contact: policy.contact, footer: policy.footer, version: summary.version, exchangeDays: summary.days, exchangeAnchor: policy.anchor, cod: !online, ...(online && { reservationMinutes: policy.minutes }) },
       } });
       if (online) await tx.onlinePayment.create({ data: {
         reference: randomBytes(15).toString("hex"), orderId: created.id, merchant: config!.merchant,

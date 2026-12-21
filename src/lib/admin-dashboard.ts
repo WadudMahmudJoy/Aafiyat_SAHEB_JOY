@@ -41,12 +41,29 @@ export async function getAdminDashboard(requestHeaders: Headers, permission?: Ad
 export async function getAuthorizedDashboard(requestHeaders: Headers, permission?: AdminPermission) {
   const principal = permission ? await requireAdminPermission(permission, requestHeaders) : await requireAdminEntry(requestHeaders);
   const user = await prisma.user.findUniqueOrThrow({ where: { id: principal.userId }, select: { name: true, email: true } });
+  let metrics: Record<string,string> | undefined;
   let newOrders: string | null | undefined;
   if (hasAdminPermission(principal.role, "orders:read")) {
-    try { const [row] = await prisma.$queryRaw<{ count: string }[]>`SELECT count(*)::text AS count FROM orders WHERE accepted_at IS NOT NULL AND acknowledged_at IS NULL AND cancelled_at IS NULL AND fulfillment_status<>'cancelled'`; newOrders = row.count; }
+    try {
+      if (!permission) {
+        [metrics] = await prisma.$queryRaw<Record<string,string>[]>`SELECT
+          count(*) FILTER (WHERE accepted_at IS NOT NULL AND acknowledged_at IS NULL AND cancelled_at IS NULL)::text AS "New orders",
+          count(*) FILTER (WHERE accepted_at IS NOT NULL AND fulfillment_status='unfulfilled')::text AS "Awaiting confirmation",
+          count(*) FILTER (WHERE fulfillment_status='confirmed')::text AS "Confirmed",
+          count(*) FILTER (WHERE fulfillment_status IN ('processing','packed'))::text AS "Processing and packed",
+          count(*) FILTER (WHERE fulfillment_status='shipped')::text AS "Shipped",
+          count(*) FILTER (WHERE fulfillment_status='delivered')::text AS "Delivered",
+          count(*) FILTER (WHERE fulfillment_status='cancelled')::text AS "Cancelled",
+          coalesce(sum(total_minor) FILTER (WHERE payment_mode='cod' AND payment_status='unpaid' AND cancelled_at IS NULL),0)::text AS "COD outstanding",
+          (SELECT count(*)::text FROM online_payments WHERE state='paid' AND verified_at IS NOT NULL) AS "Verified online payments",
+          count(*) FILTER (WHERE payment_status='reconciliation' OR id IN
+            (SELECT order_id FROM fulfillment_events WHERE details->>'refund'='requested'))::text AS "Payment or refund review"
+          FROM orders`;
+        newOrders = metrics["New orders"];
+      } else { const [row] = await prisma.$queryRaw<{ count: string }[]>`SELECT count(*)::text AS count FROM orders WHERE accepted_at IS NOT NULL AND acknowledged_at IS NULL AND cancelled_at IS NULL AND fulfillment_status<>'cancelled'`; newOrders = row.count; } }
     catch { newOrders = null; } // Unapplied foundation/unavailable DB never implies zero.
   }
-  const dashboard = { ...(newOrders === undefined ? {} : { newOrders }), identity: user, role: principal.role, roleLabel: principal.role.replaceAll("_", " ").toLowerCase(),
+  const dashboard = { ...(metrics && {metrics}), ...(newOrders === undefined ? {} : { newOrders }), identity: user, role: principal.role, roleLabel: principal.role.replaceAll("_", " ").toLowerCase(),
     areas: dashboardAreas(principal.role) };
   return { principal, dashboard };
 }

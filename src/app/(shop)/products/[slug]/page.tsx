@@ -69,7 +69,7 @@ export default async function Product({ params }: Props) {
       </details>
       <details><summary>Exchanges</summary>
         {settings && <p>The exchange window is {settings.exchangeDays} days.</p>}
-        <p>The start of the exchange window and eligibility terms are awaiting confirmation.</p>
+        <p>The window starts at recorded delivery. Exchanges require approval and inspection.</p>
       </details>
     </ProductOptions>
     {!!related.items.length && <section className={s.recommend}><h2>You May Also Like</h2><Cards items={related.items}/></section>}

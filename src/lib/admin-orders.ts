@@ -42,13 +42,13 @@ export async function getOrderDetail(headers: Headers, value: string, historyCur
   const dashboard = await getAdminDashboard(headers, "orders:read"); const id = orderId(value);
   const cursor = historyCursor === undefined || historyCursor === "" ? null : orderId(historyCursor);
   const detail = await read(async tx => {
-    const [order] = await tx.$queryRaw<(OrderRow & { phone: string; email: string | null; address: string; subtotal: string; discount: string; shipping: string; tax: string; acknowledger: string | null })[]>`
-      SELECT ${projection},o.contact_phone AS phone,o.contact_email AS email,o.shipping_address AS address,
+    const [order] = await tx.$queryRaw<(OrderRow & { phone: string; email: string | null; address: string; subtotal: string; discount: string; shipping: string; tax: string; checkout: boolean; policy: Record<string,string>; acknowledger: string | null })[]>`
+      SELECT ${projection},o.checkout_key IS NOT NULL AS checkout,o.policy_snapshot AS policy,o.contact_phone AS phone,o.contact_email AS email,o.shipping_address AS address,
       o.subtotal_minor::text AS subtotal,o.discount_minor::text AS discount,o.shipping_minor::text AS shipping,o.tax_minor::text AS tax,u.name AS acknowledger
       FROM orders o LEFT JOIN customer_accounts a ON a.id=o.owner_account_id LEFT JOIN admin_users m ON m.id=o.acknowledged_by LEFT JOIN auth_users u ON u.id=m.user_id WHERE o.id=${id}::uuid`;
     if (!order) return null;
-    const items = await tx.$queryRaw<{ id: string; productName: string; sku: string; sizeLabel: string; colorLabel: string; quantity: number; unit: string; discount: string; total: string }[]>`
-      SELECT id,product_name AS "productName",sku,size_label AS "sizeLabel",color_label AS "colorLabel",quantity,unit_price_minor::text AS unit,discount_minor::text AS discount,total_minor::text AS total FROM order_items WHERE order_id=${id}::uuid ORDER BY id LIMIT 200`;
+    const items = await tx.$queryRaw<{ id: string; variantId: string; productName: string; sku: string; sizeLabel: string; colorLabel: string; quantity: number; unit: string; discount: string; total: string }[]>`
+      SELECT id,variant_id AS "variantId",product_name AS "productName",sku,size_label AS "sizeLabel",color_label AS "colorLabel",quantity,unit_price_minor::text AS unit,discount_minor::text AS discount,total_minor::text AS total FROM order_items WHERE order_id=${id}::uuid ORDER BY id LIMIT 200`;
     const events = await tx.$queryRaw<{ id: string; kind: string; actor: string | null; createdAt: string }[]>`SELECT e.id,e.kind,u.name AS actor,
       to_char(e.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "createdAt" FROM order_events e
       LEFT JOIN admin_users m ON m.id=e.actor_admin_id LEFT JOIN auth_users u ON u.id=m.user_id WHERE e.order_id=${id}::uuid
@@ -58,7 +58,15 @@ export async function getOrderDetail(headers: Headers, value: string, historyCur
       reference:true, state:true, verifiedMinor:true, verifiedAt:true, reason:true, expiresAt:true,
       events:{ orderBy:{createdAt:"desc"}, take:20, select:{createdAt:true,state:true,reason:true,id:true} },
     } });
-    return { order, payment, items, events: events.slice(0,20), nextCursor: events.length>20 ? events[19].id : null };
+    const operations = await tx.fulfillmentEvent.findMany({
+      where: { orderId: id }, orderBy: { revision: "desc" },
+      include: { actor: { select: { user: {select:{name:true}} } } },
+    });
+    const settings = order.fulfillmentStatus === "packed" ? await tx.businessSettings.findUnique({
+      where: { id:true }, select:{courierName:true},
+    }) : null;
+    return { order, payment, items, operations, courier: settings?.courierName ?? "",
+      manage: hasAdminPermission(dashboard.role, "orders:manage"), events: events.slice(0,20), nextCursor: events.length>20 ? events[19].id : null };
   });
   return detail && { dashboard, ...detail, canAcknowledge: hasAdminPermission(dashboard.role,"orders:manage") && !!detail.order.acceptedAt && !detail.order.cancelledAt && detail.order.fulfillmentStatus!=="cancelled" && !detail.order.acknowledgedAt };
 }

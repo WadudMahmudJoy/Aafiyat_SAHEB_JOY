@@ -1,31 +1,30 @@
 import Link from "next/link";
-import { fulfillmentStates } from "@/lib/order-validation";
+import { customerSession, sessionKey } from "@/lib/customer-session";
+import { guestReference } from "@/lib/order-access";
+import { prisma } from "@/lib/prisma";
 import { Workspace } from "../workspace";
 import s from "../account.module.css";
 
 export const metadata = { title: "Order tracking" };
 
-const meanings = {
-  unfulfilled: "Fulfillment has not started.",
-  processing: "The order is being prepared.",
-  shipped: "The order has been dispatched.",
-  delivered: "Delivery has been recorded.",
-  cancelled: "The order was cancelled.",
-} satisfies Record<typeof fulfillmentStates[number], string>;
-
-export default function Tracking() {
+export default async function Tracking() {
+  const account = await customerSession(await sessionKey());
+  if (!account) {
+    const ref = await guestReference();
+    return <section className={s.content}><h2>Order tracking</h2>
+      {ref ? <Link className={s.link} href={"/account/orders/details?ref="+ref}>Track your latest guest order</Link> :
+        <p>For guest purchases, use the same browser within seven days of checkout. A reference alone cannot unlock a private order.</p>}
+      <p><Link className={s.link} href="/account/sign-in">Sign in for account orders</Link></p>
+    </section>;
+  }
+  const orders = await prisma.order.findMany({where:{ownerAccountId:account.id,customerId:account.customerId},
+    orderBy:[{createdAt:"desc"},{id:"desc"}],take:5,select:{orderNumber:true,fulfillmentStatus:true,paymentStatus:true}});
   return <Workspace title="Order tracking">
-    <div className={s.empty}>
-      <h3>Delivery tracking is not yet available</h3>
-      <p>View the current fulfillment status in your order history.</p>
-    </div>
-    <h3>Fulfillment status guide</h3>
-    <p>These are possible statuses, not updates for an order.</p>
-    <dl className={s.order}>
-      {fulfillmentStates.map(state => <div key={state}>
-        <dt>{state.charAt(0).toUpperCase() + state.slice(1)}</dt><dd>{meanings[state]}</dd>
-      </div>)}
-    </dl>
-    <div className={s.links}><Link href="/account/orders">Back to order history</Link></div>
+    {!orders.length && <p>No purchases on this account yet.</p>}
+    {orders.map(o=><div key={o.orderNumber} className={s.links}>
+      <Link href={"/account/orders/details?ref="+encodeURIComponent(o.orderNumber)}>{o.orderNumber}</Link>
+      <span>{o.fulfillmentStatus} · {o.paymentStatus}</span>
+    </div>)}
+    <Link className={s.link} href="/account/orders">View all orders</Link>
   </Workspace>;
 }

@@ -476,6 +476,7 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
   }
   if (confirmed) return <section ref={confirmation} tabIndex={-1} className={s.summary} role="status" aria-label="Order confirmed">
     <h2>Order confirmed</h2>
+    <Link className={s.text} href={"/account/orders/details?ref="+confirmed.reference}>Track order and print record</Link>
     <p>Save your order reference</p><strong style={{ overflowWrap: "anywhere", userSelect: "all" }}>{confirmed.reference}</strong>
     <div className={s.total}>{confirmed.state ? "Paid" : "Due on delivery"} <strong>{bdt(confirmed.payable)}</strong></div>
     <p>{confirmed.state ? "Payment verified · Test only" : "Cash on Delivery · Unpaid"}</p>{message && <p>{message}</p>}

@@ -226,6 +226,7 @@ model AdminRole {
 }
 
 model AdminUser {
+  operations FulfillmentEvent[]
   onboarding AdminOnboarding?
   invitations AdminInvitation[] @relation("InvitationIssuer")
   revokedInvitations AdminInvitation[] @relation("InvitationRevoker")
@@ -421,6 +422,11 @@ model ContentAsset {
 }
 
 model BusinessSettings {
+ documentBrand String @default("Aafiyat SAHEB") @map("document_brand")
+ serviceContact String @default("") @map("service_contact")
+ documentFooter String @default("") @map("document_footer")
+ courierName String @default("") @map("courier_name")
+ trackingBase String @default("") @map("tracking_base")
  id Boolean @id @default(true)
  version BigInt @default(1)
  currency String @default("BDT") @db.Char(3)
@@ -439,7 +445,7 @@ model BusinessSettings {
  consentVersion Int @default(0) @map("consent_version")
  reviewsEnabled Boolean @default(false) @map("reviews_enabled")
  exchangeDays Int @default(3) @map("exchange_days")
- exchangeAnchor String @default("unresolved") @map("exchange_anchor")
+ exchangeAnchor String @default("delivery") @map("exchange_anchor")
  updatedBy String? @map("updated_by") @db.Uuid
  updatedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
  actor AdminUser? @relation(fields:[updatedBy],references:[id],onDelete:Restrict,onUpdate:Restrict)
@@ -509,6 +515,7 @@ model CustomerAccount {
 }
 
 model Order {
+  operations FulfillmentEvent[]
   payment OnlinePayment?
   checkoutKey String? @unique @map("checkout_key")
   checkoutFingerprint String? @map("checkout_fingerprint")
@@ -570,6 +577,24 @@ model OrderItem {
   @@unique([orderId, variantId])
   @@index([variantId])
   @@map("order_items")
+}
+
+model FulfillmentEvent {
+  id String @id @db.Uuid
+  orderId String @map("order_id") @db.Uuid
+  revision Int
+  actorId String @map("actor_id") @db.Uuid
+  action String
+  reason String
+  before String
+  after String
+  variantId String? @map("variant_id") @db.Uuid
+  details Json
+  createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+  actor AdminUser @relation(fields:[actorId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  order Order @relation(fields:[orderId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+  @@unique([orderId,revision])
+  @@map("fulfillment_events")
 }
 
 model OrderEvent {

@@ -14,7 +14,7 @@ export const schema = z.array(z.strictObject({
 
 type Row = {
   id: string; name: string; slug: string; size: string; color: string; image: string;
-  sku: string; onHand: number; reserved: number; version: bigint; anchor: string;
+  sku: string; onHand: number; reserved: number; version: bigint; anchor: string; brand: string; contact: string; footer: string;
   inside: bigint; outside: bigint; enabled: boolean; inclusive: boolean; cod: boolean; online: boolean; minutes: number; message: string;
   price: bigint; available: number; threshold: bigint; days: number;
 };
@@ -23,7 +23,7 @@ export async function quote(items: Map<string, number>, tx?: Prisma.TransactionC
   // One statement snapshot for catalogue, inventory and policy. No reservations.
   const rows = await (tx ?? prisma).$queryRaw<Row[]>`
     SELECT v.id, v.sku, b.on_hand AS "onHand", b.reserved,
-      s.version, s.exchange_anchor AS anchor, s.inside_fee_minor AS inside, s.outside_fee_minor AS outside,
+      s.document_brand AS brand, s.service_contact AS contact, s.document_footer AS footer, s.version, s.exchange_anchor AS anchor, s.inside_fee_minor AS inside, s.outside_fee_minor AS outside,
       s.free_enabled AS enabled, s.inclusive, s.cod_enabled AS cod, s.online_enabled AS online, s.reservation_minutes AS minutes, s.payment_message AS message, p.name, p.slug, v.size_label AS size, v.color_label AS color,
       photo.image, v.price_minor AS price, b.on_hand - b.reserved AS available,
       s.free_shipping_threshold_minor AS threshold, s.exchange_days AS days

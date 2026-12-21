@@ -40,6 +40,12 @@ export function ShippingFields({ settings: s }: { settings: Settings }) {
     <label>Cash on delivery<select {...field("codEnabled")}><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
     <label>SSLCOMMERZ<select {...field("onlineEnabled")}><option value="false">Disabled</option><option value="true">Enabled when configured</option></select></label>
     <label>Stock hold (minutes)<input {...field("minutes")} type="number" min={15} max={60} required/></label>
+    <label>Exchange window in days from delivery<input name="exchangeDays" required type="number" min={1} max={30} defaultValue={s.exchange_days}/></label>
+    <label>Document wordmark<input name="brand" required maxLength={80} defaultValue={s.document_brand}/></label>
+    <label>Customer service contact<input name="contact" maxLength={160} defaultValue={s.service_contact}/></label>
+    <label>Document footer<input name="footer" maxLength={240} defaultValue={s.document_footer}/></label>
+    <label>Preferred courier<input name="courier" maxLength={80} defaultValue={s.courier_name}/></label>
+    <label>Approved HTTPS tracking prefix (optional, end with /)<input type="url" name="tracking" maxLength={180} defaultValue={s.tracking_base}/></label>
     <label>Payment availability message<input {...field("paymentMessage")} maxLength={180}/></label>
     <p>Online payments also require a configured sandbox. Live processing is disabled.</p>
   </>;

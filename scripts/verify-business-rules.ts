@@ -67,11 +67,11 @@ check("offer schedule includes start and excludes end",()=>{
   assert(!withinOfferSchedule("2026-10-30T00:00:00.788Z",s,e));
   assert(withinOfferSchedule(s,s,e));assert(!withinOfferSchedule(e,s,e));assert.throws(()=>withinOfferSchedule(s,e,s));
 });
-check("consent, exchange anchor and reviews remain inactive or unresolved",()=>{
+check("delivery anchors exchanges while consent and reviews stay inactive",()=>{
   assert.equal(INITIAL_BUSINESS_POLICY.promotionalConsentVisible,false);
   assert.equal(INITIAL_BUSINESS_POLICY.consentNoticeVersion,0);
   assert.equal(INITIAL_BUSINESS_POLICY.exchangeDays,3);
-  assert.equal(INITIAL_BUSINESS_POLICY.exchangeStartEvent,"unresolved");
+  assert.equal(INITIAL_BUSINESS_POLICY.exchangeStartEvent,"delivery");
   assert.equal(INITIAL_BUSINESS_POLICY.reviewsEnabled,false);
 });
 console.log(passed+" business-rule groups passed; no database access.");

@@ -1,6 +1,6 @@
 import { draftUuid } from "./product-draft-validation";
 export const paymentStates = ["unpaid", "pending", "failed", "cancelled", "expired", "reconciliation", "paid", "partially_refunded", "refunded"] as const;
-export const fulfillmentStates = ["unfulfilled", "processing", "shipped", "delivered", "cancelled"] as const;
+export const fulfillmentStates = ["unfulfilled", "confirmed", "processing", "packed", "shipped", "delivered", "cancelled", "returned", "exchanged"] as const;
 export class OrderInputError extends Error { constructor() { super("Check the filters or order identifier."); } }
 export function orderId(value: unknown) { if (typeof value !== "string" || value.length !== 36 || !draftUuid.test(value)) throw new OrderInputError(); return value.toLowerCase(); }
 export function boundedText(value: unknown, max = 100) {

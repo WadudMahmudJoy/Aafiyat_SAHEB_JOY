@@ -81,6 +81,6 @@ export const INITIAL_BUSINESS_POLICY=Object.freeze({
   promotionalConsentVisible:false,
   consentNoticeVersion:0,
   exchangeDays:3,
-  exchangeStartEvent:"unresolved",
+  exchangeStartEvent:"delivery",
   reviewsEnabled:false,
 });
