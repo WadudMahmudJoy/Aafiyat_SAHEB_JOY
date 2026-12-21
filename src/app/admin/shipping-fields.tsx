@@ -30,7 +30,9 @@ export function ShippingFields({ settings: s }: { settings: Settings }) {
     } catch { return "Enter valid amounts to preview delivery fees."; }
   }
   return <>
+    <label>Inside Dhaka checkout label<input name="insideLabel" required maxLength={48} defaultValue={s.inside_label}/></label>
     <label>Inside Dhaka fee (BDT)<input required inputMode="decimal" {...field("inside")}/></label>
+    <label>Outside Dhaka checkout label<input name="outsideLabel" required maxLength={48} defaultValue={s.outside_label}/></label>
     <label>Outside Dhaka fee (BDT)<input required inputMode="decimal" {...field("outside")}/></label>
     <label>Free shipping<select {...field("freeEnabled")}><option value="true">Enabled</option><option value="false">Disabled</option></select></label>
     <label>Free-shipping threshold (BDT)<input required inputMode="decimal" {...field("threshold")}/></label>

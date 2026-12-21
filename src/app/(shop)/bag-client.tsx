@@ -200,9 +200,10 @@ function Lines({ quote, edit }: { quote: Quote; edit: boolean }) {
   })}</ul>;
 }
 
-function Totals({ summary }: { summary: NonNullable<Quote["summary"]> }) {
+function Totals({ summary, checkout = false }: { checkout?: boolean; summary: NonNullable<Quote["summary"]> }) {
   return <div aria-live="polite">
     <div className={s.row}>Subtotal <strong>{bdt(summary.subtotal)}</strong></div>
+    {checkout && <div className={s.row}>Discount <strong>{bdt(summary.discount)}</strong></div>}
     <div className={s.row}>Shipping <strong>{summary.shipping === null ? "Pending" : summary.shipping === "0" ? "Free" : bdt(summary.shipping)}</strong></div>
     <div className={s.total}>Final payable <strong>{summary.payable ? bdt(summary.payable) : "Pending"}</strong></div>
     <p>{summary.enabled && <>Free shipping {summary.inclusive ? "from" : "above"} {bdt(summary.threshold)} after discounts.</>} {summary.days}-day exchange window.</p>
@@ -247,7 +248,7 @@ function validateDetail(input: HTMLInputElement | HTMLTextAreaElement) {
 
 type Profile = { id: string; displayName: string; phone: string; email: string | null; addresses: { address: string; id: string }[] };
 
-function CustomerDetails({ online, paying, select, profile, free, cod, district, choose }: { online: boolean; paying: boolean; select: (v:boolean)=>void; profile?: Profile; free: boolean; cod: boolean; district?: District; choose: (v?: District) => void }) {
+function CustomerDetails({ profile, changeAddress }: { profile?: Profile; changeAddress: () => void }) {
   const street = useRef<HTMLTextAreaElement>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   function validation(name: string) {
@@ -266,14 +267,14 @@ function CustomerDetails({ online, paying, select, profile, free, cod, district,
   function feedback(name: string) {
     return errors[name] && <span className={s.error} id={name + "-error"} role="alert">{errors[name]}</span>;
   }
-  return <div className={s.guest}>
+  return <>
     <h2>Customer Details</h2>
     {profile ? <p>Ordering as {profile.displayName}</p> : <p>Continue as a guest. <Link className={s.text} href="/account/sign-in">Sign in</Link> or{" "}
       <Link className={s.text} href="/account/register">Register</Link>.</p>}
     <div className={s.fields}>
       <div>
         <label htmlFor="fullName">Full name</label>
-        <input {...validation("fullName")} defaultValue={profile?.displayName ?? ""} type="text" autoComplete="name" autoCapitalize="words" required maxLength={paying ? 50 : 120}/>
+        <input {...validation("fullName")} defaultValue={profile?.displayName ?? ""} type="text" autoComplete="name" autoCapitalize="words" required maxLength={120}/>
         {feedback("fullName")}
       </div>
       <div>
@@ -282,47 +283,68 @@ function CustomerDetails({ online, paying, select, profile, free, cod, district,
         {feedback("phone")}
       </div>
       <div>
-        <label htmlFor="email">Email address {paying ? "(required for online payment)" : "(optional)"}</label>
-        <input {...validation("email")} defaultValue={profile?.email ?? ""} type="email" inputMode="email" autoComplete="email" required={paying} maxLength={paying ? 50 : 254}/>
+        <label htmlFor="email">Email address (optional)</label>
+        <input {...validation("email")} defaultValue={profile?.email ?? ""} type="email" inputMode="email" autoComplete="email" maxLength={254}/>
         {feedback("email")}
       </div>
       <div>
-        {!!profile?.addresses.length && <label>Saved address
-          <select defaultValue={profile.addresses[0].id} onChange={e => {
-            if (!street.current) return;
-            street.current.value = profile.addresses.find(a => a.id === e.target.value)?.address ?? "";
-            street.current.setCustomValidity("");
-            choose(undefined);
-          }}>
-            {profile.addresses.map(a => <option key={a.id} value={a.id}>{a.address}</option>)}
-            <option value="">Use another address</option>
-          </select>
-        </label>}
         <label htmlFor="address">Full delivery address</label>
-        <textarea ref={street} defaultValue={profile?.addresses[0]?.address} {...validation("address")} onChange={() => choose(undefined)} autoComplete="street-address" required rows={2} maxLength={paying ? 100 : 500}
+        <textarea ref={street} defaultValue={profile?.addresses[0]?.address} {...validation("address")} onChange={changeAddress} autoComplete="street-address" required rows={2} maxLength={500}
           placeholder="House, street, area, city or district"/>
         {feedback("address")}
       </div>
-      {paying && <>
-        <div><label htmlFor="city">Delivery city or town</label><input id="city" name="city" required maxLength={50} autoComplete="address-level2"/></div>
-        <div><label htmlFor="postcode">Bangladesh postcode</label><input id="postcode" name="postcode" required pattern="[0-9]{4}" inputMode="numeric" autoComplete="postal-code"/></div>
-        <p>SSLCOMMERZ requires your receipt email, city and postcode. Use up to 50 characters for your name and 100 for your address.</p>
-      </>}
-      {!free && <div>
-        <label htmlFor="district">Confirm delivery location</label>
-        <select id="district" name="district" required value={district ?? ""} onChange={e => choose(e.target.value as District)}>
-          <option value="" disabled>Select district coverage</option>
-          <option value="inside">Inside Dhaka district</option>
-          <option value="outside">Outside Dhaka district</option>
-        </select>
-      </div>}
     </div>
-    <fieldset className={s.methods}>
-      <legend>Payment method</legend>
-      <label><input type="radio" name="paymentMethod" value="cod" disabled={!cod} checked={cod && !paying} onChange={()=>select(false)}/>Cash on Delivery (COD){!cod && " · Unavailable"}</label>
-      <label><input type="radio" name="paymentMethod" value="sslcommerz" disabled={!online} checked={paying} onChange={()=>select(true)}/>Pay online — SSLCOMMERZ {online ? "· Test only" : "· Unavailable"}</label>
+    {!!profile?.addresses.length && <details className={s.saved}>
+      <summary>Choose a saved address</summary>
+      {profile.addresses.map(a => <button type="button" key={a.id} onClick={e => {
+        if (!street.current) return;
+        street.current.value = a.address;
+        street.current.dispatchEvent(new Event("input", { bubbles: true }));
+        changeAddress();
+        e.currentTarget.closest("details")?.removeAttribute("open");
+        street.current.focus();
+      }}>{a.address}</button>)}
+    </details>}
+  </>;
+}
+
+type Summary = NonNullable<Quote["summary"]>;
+const zones = ["inside", "outside"] as const;
+
+function PaymentMethods({ summary, paying, select, district, choose, receiptNeeded, issue }: {
+  summary: Summary; paying: boolean; select: (online: boolean) => void;
+  district?: District; choose: (district: District) => void; receiptNeeded: boolean; issue: string;
+}) {
+  const { cod, online, free, labels, rates } = summary;
+  const option = (zone: District) => labels[zone] + " (" + bdt(rates[zone]).slice(4) + " BDT)";
+  return <fieldset className={s.methods}>
+    <legend>Payment method</legend>
+    <label><input type="radio" name="paymentMethod" value="cod" disabled={!cod} checked={cod && !paying} onChange={()=>select(false)}/>Cash on Delivery (COD){!cod && " · Unavailable"}</label>
+    {cod && !paying && <fieldset className={s.zones}>
+      <legend>Dhaka district{free && " · Free shipping"}</legend>
+      {zones.map(zone => <label key={zone}>
+        <input type="radio" name="district" value={zone} required={!free} checked={district===zone} onChange={()=>choose(zone)}/>
+        {free ? labels[zone] + " (Free)" : option(zone)}
+      </label>)}
+    </fieldset>}
+    <label><input type="radio" name="paymentMethod" value="sslcommerz" disabled={!online} checked={paying} onChange={()=>select(true)}/>Pay online — SSLCOMMERZ {online ? "· Test only" : "· Unavailable"}</label>
+    <fieldset className={s.gateway} hidden={!paying} disabled={!paying}>
+      <legend>SSLCOMMERZ payment details</legend>
+      {!free && <label>Delivery location (Dhaka district)
+        <select name="district" required value={district ?? ""} onChange={e=>choose(e.target.value as District)}>
+          <option value="" disabled>Select district coverage</option>
+          {zones.map(zone=><option value={zone} key={zone}>{option(zone)}</option>)}
+        </select>
+      </label>}
+      <label hidden={!receiptNeeded}>Payment receipt email
+        <input name="receiptEmail" type="email" autoComplete="email" required={receiptNeeded} disabled={!receiptNeeded} maxLength={50}/>
+      </label>
+      <label>Delivery city or town<input name="city" required maxLength={50} autoComplete="address-level2"/></label>
+      <label>Bangladesh postcode<input name="postcode" required pattern="[0-9]{4}" inputMode="numeric" autoComplete="postal-code"/></label>
+      {issue && <p className={s.error} role="alert">{issue}</p>}
+      <p>SSLCOMMERZ requires a receipt email, city and postcode. Use up to 50 characters for your name and receipt email and 100 for your address.</p>
     </fieldset>
-  </div>;
+  </fieldset>;
 }
 
 export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile }) {
@@ -356,6 +378,13 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
   const checkoutRouter = useRouter();
   const [payment, setPayment] = useState<Receipt>();
   const [online, select] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const [receiptNeeded, setReceiptNeeded] = useState(!profile?.email || profile.email.length > 50);
+  const [gatewayIssue, setGatewayIssue] = useState("");
+  function syncEmail() {
+    const email = form.current?.elements.namedItem("email");
+    if (email instanceof HTMLInputElement) setReceiptNeeded(!email.value || email.value.length > 50);
+  }
   const confirmation = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!confirmed) return;
@@ -440,6 +469,11 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
     event.preventDefault();
     if (sending.current || uncertain || !current?.summary || (!direct && busy)) return;
     const data = new FormData(event.currentTarget);
+    if (data.get("paymentMethod") === "sslcommerz" &&
+        (String(data.get("fullName")).trim().length > 50 || String(data.get("address")).trim().length > 100)) {
+      setGatewayIssue("For SSLCOMMERZ, shorten your name to 50 characters and address to 100 characters.");
+      return;
+    }
     try {
       const previous = sessionStorage.getItem(storage);
       const attempt = {
@@ -448,10 +482,11 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
       };
       sessionStorage.setItem(storage, JSON.stringify(attempt));
       void send(attempt, {
+        receiptEmail: data.get("receiptEmail") ?? undefined,
         city: data.get("city") ?? undefined, postcode: data.get("postcode") ?? undefined,
         accountId: profile?.id, name: data.get("fullName"), phone: data.get("phone"), email: data.get("email"),
         address: data.get("address"), method: data.get("paymentMethod"),
-        district: data.get("district") ?? undefined, revision: current.summary.revision,
+        district, revision: current.summary.revision,
       });
     } catch { setMessage("Allow session storage and use a secure connection to place an order."); }
   }
@@ -490,13 +525,17 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
   const totals = delivery(summary, district);
   const paying = summary.online && (online || !summary.cod);
   const outsideRange = paying && totals.payable !== null && (BigInt(totals.payable)<BigInt(1000) || BigInt(totals.payable)>BigInt(50000000));
-  return <form method="post" onSubmit={submit} className={s.grid}>
-    <CustomerDetails online={summary.online} paying={paying} select={select} profile={profile} key={String(summary.free) + String(summary.cod)} free={summary.free} cod={summary.cod} district={district} choose={setDistrict}/>
+  return <form ref={form} method="post" onInput={()=>{syncEmail(); setGatewayIssue("");}} onSubmit={submit} className={s.grid}>
+    <div className={s.guest}>
+      <CustomerDetails profile={profile} changeAddress={()=>setDistrict(undefined)}/>
+      <PaymentMethods summary={summary} paying={paying} district={district} choose={setDistrict}
+        select={value=>{syncEmail(); select(value);}} receiptNeeded={receiptNeeded} issue={gatewayIssue}/>
+    </div>
     <aside className={s.summary}>
       <div className={s.row}><h2>Order summary</h2><Link className={s.text} href="/bag">View bag</Link></div>
       {direct && <p>Buy Now includes only this selection. Your bag stays unchanged.</p>}
       <Lines quote={current} edit={false}/>
-      <Totals summary={{ ...summary, ...totals }}/>
+      <Totals checkout summary={{ ...summary, ...totals }}/>
       {notice}
       <button disabled={pending || uncertain || (!direct && busy) || (!paying && !summary.cod) || outsideRange || !totals.payable} className={s.primary}>
         {pending ? "Checking order…" : paying ? "Continue to SSLCOMMERZ" : "Place order"}</button>

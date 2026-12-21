@@ -47,16 +47,27 @@
 .error {display:block;color:#923d29;font-size:13px;margin-top:4px}
 .methods {min-width:0}
 .methods legend {font:600 30px/1.1 House,Georgia,serif;letter-spacing:-.025em;margin-bottom:10px}
-.methods label {display:flex;align-items:center;gap:10px;min-height:48px;padding:10px 12px;cursor:pointer;border:1px solid #c9c1b0;background:#fffdf9}
-.methods label+label {margin-top:8px}
-.methods label:has(:checked) {background:#f6efdf;border-color:#987338}
-.methods input {width:18px;height:18px;flex:none;accent-color:#795525}
+.methods>label,.zones label {display:flex;align-items:center;gap:10px;min-height:48px;padding:10px 12px;cursor:pointer;border:1px solid #c9c1b0;background:#fffdf9}
+.methods>label+label {margin-top:8px}
+.methods>label:has(:checked),.zones label:has(:checked) {background:#f6efdf;border-color:#987338}
+.methods input[type=radio] {width:18px;height:18px;flex:none;accent-color:#795525}
 .methods input:focus-visible {outline:2px solid #977030;outline-offset:3px}
+.zones,.gateway,.saved {min-width:0;margin:10px 0 14px;padding:0;border:0}
+.saved summary,.saved button {cursor:pointer;min-height:44px;text-align:left;color:#69502c;padding:10px 0}
+.saved button {display:block;overflow-wrap:anywhere;width:100%;border-bottom:1px solid #ded6c5}
+.zones,.gateway:not([hidden]) {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.zones legend,.gateway legend {font:600 13px/1.5 Shop,sans-serif;letter-spacing:0;color:#625e52;padding-top:4px}
+.zones label {font-size:14px;padding:9px 10px;overflow-wrap:anywhere}
+.gateway label {font-size:13px;font-weight:650;min-width:0}
+.gateway :is(input,select) {display:block;border:1px solid #c9c1b0;background:#fffdf9;padding:9px 12px;width:100%;margin-top:var(--detail-gap);font:500 16px/1.5 Shop,sans-serif}
+.gateway :is(select:focus,input:focus) {outline:2px solid #977030}
+.gateway label:has(select),.gateway label:has([name=receiptEmail]),.gateway p {grid-column:1/-1}
+.gateway[hidden],.gateway [hidden] {display:none}
 @media(max-width:900px){
  .grid {grid-template-columns:minmax(0,1fr);gap:20px}
 }
 @media(max-width:550px){
- .fields {grid-template-columns:minmax(0,1fr)}
+ .fields,.zones,.gateway:not([hidden]) {grid-template-columns:minmax(0,1fr)}
  .page h2,.drawer h2 {font-size:29px}
  .name {font-size:22px}
  .total {font-size:16px}

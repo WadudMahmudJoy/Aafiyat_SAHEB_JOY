@@ -5,7 +5,7 @@ import { visibleCategorySql } from "@/lib/category-visibility";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { freeShippingEligible } from "@/lib/business-rules";
+import { shippingQuote } from "./delivery-classification";
 
 export const schema = z.array(z.strictObject({
   id: z.uuid().toLowerCase(),
@@ -15,7 +15,7 @@ export const schema = z.array(z.strictObject({
 type Row = {
   id: string; name: string; slug: string; size: string; color: string; image: string;
   sku: string; onHand: number; reserved: number; version: bigint; anchor: string; brand: string; contact: string; footer: string;
-  inside: bigint; outside: bigint; enabled: boolean; inclusive: boolean; cod: boolean; online: boolean; minutes: number; message: string;
+  insideLabel: string; outsideLabel: string; inside: bigint; outside: bigint; enabled: boolean; inclusive: boolean; cod: boolean; online: boolean; minutes: number; message: string;
   price: bigint; available: number; threshold: bigint; days: number;
 };
 
@@ -23,6 +23,7 @@ export async function quote(items: Map<string, number>, tx?: Prisma.TransactionC
   // One statement snapshot for catalogue, inventory and policy. No reservations.
   const rows = await (tx ?? prisma).$queryRaw<Row[]>`
     SELECT v.id, v.sku, b.on_hand AS "onHand", b.reserved,
+      s.inside_label AS "insideLabel", s.outside_label AS "outsideLabel",
       s.document_brand AS brand, s.service_contact AS contact, s.document_footer AS footer, s.version, s.exchange_anchor AS anchor, s.inside_fee_minor AS inside, s.outside_fee_minor AS outside,
       s.free_enabled AS enabled, s.inclusive, s.cod_enabled AS cod, s.online_enabled AS online, s.reservation_minutes AS minutes, s.payment_message AS message, p.name, p.slug, v.size_label AS size, v.color_label AS color,
       photo.image, v.price_minor AS price, b.on_hand - b.reserved AS available,
@@ -54,15 +55,16 @@ export async function quote(items: Map<string, number>, tx?: Prisma.TransactionC
       valid: quantity <= available, more: quantity < Math.min(available, 99) };
   });
   if (lines.some(l => !l.valid)) return { rows, result: { lines, summary: null } };
-  const { threshold, days, enabled, inclusive, cod, version, inside, outside } = rows[0];
-  const free = (enabled && freeShippingEligible(subtotal, threshold, inclusive)) ||
-    (inside === BigInt(0) && outside === BigInt(0));
-  const fees = { inside: String(free ? 0 : inside), outside: String(free ? 0 : outside) };
-  const revision = createHash("sha256").update(JSON.stringify([String(version), enabled, inclusive, String(threshold), fees, cod, days,
+  const { threshold, days, enabled, inclusive, cod, version, insideLabel, outsideLabel } = rows[0];
+  // Offers are administrative previews until redemption and stacking are approved.
+  const amounts = shippingQuote(subtotal, BigInt(0), rows[0]);
+  const rates = { inside: String(rows[0].inside), outside: String(rows[0].outside) };
+  const labels = { inside: insideLabel, outside: outsideLabel };
+  const revision = createHash("sha256").update(JSON.stringify([String(version), enabled, inclusive, String(threshold), amounts, labels, rates, cod, days,
     lines.map(l => [l.id, l.quantity, l.product?.price, l.product?.name, l.product?.size, l.product?.color])])).digest("hex");
-  const online = rows[0].online && !!gateway() && subtotal <= BigInt(50000000);
-  const summary = { revision, online, message: rows[0].message, minutes: rows[0].minutes, subtotal: String(subtotal), threshold: String(threshold), days, enabled, inclusive,
-    cod, version: String(version), fees, free, shipping: free ? "0" : null, payable: free ? String(subtotal) : null };
+  const online = rows[0].online && !!gateway() && subtotal - BigInt(amounts.discount) <= BigInt(50000000);
+  const summary = { revision, online, message: rows[0].message, minutes: rows[0].minutes, ...amounts, labels, rates, threshold: String(threshold), days, enabled, inclusive,
+    cod, version: String(version) };
   return { rows, result: { lines, summary } };
 }
 

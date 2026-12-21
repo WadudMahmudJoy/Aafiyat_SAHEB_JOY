@@ -19,6 +19,7 @@ const requestKey = z.uuidv4();
 const checkout = z.strictObject({
   accountId: z.uuid().optional(), key: requestKey, method: z.enum(["cod","sslcommerz"]), city: text(50).optional(), postcode: z.string().regex(/^\d{4}$/).optional(), items: schema, revision: z.string().regex(/^[a-f0-9]{64}$/),
   name: text(120), phone, address: text(500),
+  receiptEmail: z.email().max(50).optional(),
   email: z.union([z.literal(""), z.email().max(254)]).optional(),
   district: z.enum(["inside", "outside"]).optional(),
 });
@@ -65,7 +66,9 @@ export async function POST(request: Request) {
     if (previous) return previous.checkoutFingerprint === fingerprint ? await success(previous) : reply(409);
     const online = data.method === "sslcommerz";
     const config = gateway();
-    if (online && (!config || !data.email || data.email.length > 50 || !data.city || !data.postcode ||
+    if (data.receiptEmail && (!online || (data.email && data.email.length <= 50))) return reply(400);
+    const paymentEmail = data.receiptEmail ?? data.email;
+    if (online && (!config || !paymentEmail || paymentEmail.length > 50 || !data.city || !data.postcode ||
       data.name.length > 50 || data.address.length > 100)) return reply(400);
     const blocked = await limit("phone:" + data.phone, 600, 6);
     if (blocked) return blocked;
@@ -89,10 +92,10 @@ export async function POST(request: Request) {
         checkoutKey, checkoutFingerprint: fingerprint, orderNumber: "AS-" + randomBytes(16).toString("hex").toUpperCase(),
         customerId: customer.id, ownerAccountId: owner?.id, contactName: input.name, contactPhone: input.phone,
         contactEmail: input.email || null, shippingAddress: input.address,
-        subtotalMinor: BigInt(summary.subtotal), discountMinor: 0, shippingMinor: BigInt(shipping),
+        subtotalMinor: BigInt(summary.subtotal), discountMinor: BigInt(summary.discount), shippingMinor: BigInt(shipping),
         taxMinor: 0, totalMinor: BigInt(payable), paymentMode: online ? "online_prepaid" : "cod", paymentStatus: online ? "pending" : "unpaid",
         acceptedAt: online ? null : new Date(), fulfillmentStatus: "unfulfilled",
-        shippingRuleSnapshot: { version: summary.version, boundary: "Dhaka district", declared: input.district ?? null,
+        shippingRuleSnapshot: { version: summary.version, boundary: "Dhaka district", labels: summary.labels, declared: input.district ?? null,
           inside: String(policy.inside), outside: String(policy.outside), threshold: summary.threshold,
           enabled: summary.enabled, inclusive: summary.inclusive, free: summary.free },
         policySnapshot: { brand: policy.brand, contact: policy.contact, footer: policy.footer, version: summary.version, exchangeDays: summary.days, exchangeAnchor: policy.anchor, cod: !online, ...(online && { reservationMinutes: policy.minutes }) },
@@ -138,7 +141,7 @@ export async function POST(request: Request) {
       }
       order = await create();
     }
-    if (order && online) await startPayment(order.id, input);
+    if (order && online) await startPayment(order.id, { ...input, email: paymentEmail });
     if (order) return await success(order);
     const replay = await prisma.order.findUnique({ where: { checkoutKey }, select: { ...receipt, checkoutFingerprint: true } });
     return replay?.checkoutFingerprint === fingerprint ? await success(replay) : reply(409);

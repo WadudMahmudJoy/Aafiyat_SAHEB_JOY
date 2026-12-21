@@ -7,7 +7,7 @@ import { getAdminDashboard } from "./admin-dashboard";
 import { requireAdminPermission } from "./admin-authorization";
 import { BusinessInputError,strictBusinessFields,minorUnits,parseOfferValue,plainText,boundedInteger,booleanText,utcInstant } from "./business-rules";
 import { storageConfigured } from "./media-storage";
-type Settings={document_brand:string;service_contact:string;document_footer:string;courier_name:string;tracking_base:string;payment_message:string;reservation_minutes:number;inside_fee_minor:bigint;outside_fee_minor:bigint;free_enabled:boolean;inclusive:boolean;cod_enabled:boolean;online_enabled:boolean;version:bigint;free_shipping_threshold_minor:bigint;low_stock_threshold:number|null;consent_visible:boolean;consent_notice:string;consent_version:number;exchange_days:number;exchange_anchor:string;reviews_enabled:boolean};
+type Settings={inside_label:string;outside_label:string;document_brand:string;service_contact:string;document_footer:string;courier_name:string;tracking_base:string;payment_message:string;reservation_minutes:number;inside_fee_minor:bigint;outside_fee_minor:bigint;free_enabled:boolean;inclusive:boolean;cod_enabled:boolean;online_enabled:boolean;version:bigint;free_shipping_threshold_minor:bigint;low_stock_threshold:number|null;consent_visible:boolean;consent_notice:string;consent_version:number;exchange_days:number;exchange_anchor:string;reviews_enabled:boolean};
 type OfferRow={id:string;name:string;coupon_code:string|null;kind:string;value:bigint;starts_at:Date;ends_at:Date;active:boolean;version:bigint};
 class Conflict extends Error{}
 function revision(value:string){if(!/^[1-9]\d{0,18}$/.test(value)||BigInt(value)>BigInt("9223372036854775806"))throw new BusinessInputError();return BigInt(value);}
@@ -18,7 +18,7 @@ export async function readBusiness(headers:Headers,mode:"settings"|"offers",curs
  const permission=mode==="settings"?"settings:manage":"marketing:manage";
  const dashboard=await getAdminDashboard(headers,permission);
  const after=cursor?uuid(cursor):null;
- const [present]=await prisma.$queryRaw<{present:boolean}[]>`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='business_settings' AND column_name='tracking_base') AND to_regclass('public.offers') IS NOT NULL AS present`;
+ const [present]=await prisma.$queryRaw<{present:boolean}[]>`SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='business_settings' AND column_name='outside_label') AND to_regclass('public.offers') IS NOT NULL AS present`;
  if(!present.present)return {dashboard,available:false as const,settings:null,offers:[],nextCursor:null,audit:[],storage:storageConfigured()};
  const [settings]=await prisma.$queryRaw<Settings[]>`SELECT * FROM business_settings WHERE id=true`;
  const offers=mode==="offers"?await prisma.$queryRaw<OfferRow[]>`SELECT * FROM offers WHERE (${after}::uuid IS NULL OR id>${after}::uuid) ORDER BY id LIMIT 21`:[];
@@ -33,6 +33,8 @@ export async function writeBusiness(headers:Headers,mode:"settings"|"offers",for
   const actor=await requireAdminPermission(mode==="settings"?"settings:manage":"marketing:manage",headers);
   if(mode==="settings"){
    const fields=["inside","outside","freeEnabled","inclusive","codEnabled","onlineEnabled"];
+   const labels=form.has("insideLabel")||form.has("outsideLabel");
+   if(labels)fields.push("insideLabel","outsideLabel");
    const payment=form.has("paymentMessage")||form.has("minutes");
    if(payment)fields.push("minutes","paymentMessage");
    const documents=form.has("exchangeDays");
@@ -66,7 +68,11 @@ export async function writeBusiness(headers:Headers,mode:"settings"|"offers",for
     const tracking=documents?plainText(v.tracking,180):old.tracking_base;
     const courier=documents?plainText(v.courier,80):old.courier_name;
     if(days<1||days>30||(tracking&&(!courier||!trackingPrefix(tracking))))throw new BusinessInputError();
+    const insideLabel=labels?plainText(v.insideLabel,48,true):old.inside_label;
+    const outsideLabel=labels?plainText(v.outsideLabel,48,true):old.outside_label;
+    if(insideLabel.toLowerCase()===outsideLabel.toLowerCase()||/[\r\n]/.test(insideLabel+outsideLabel))throw new BusinessInputError();
     const next={
+      inside_label:insideLabel, outside_label:outsideLabel,
       exchange_days:days, courier_name:courier, tracking_base:tracking,
       document_brand:documents?plainText(v.brand,80,true):old.document_brand,
       service_contact:documents?plainText(v.contact,160):old.service_contact,
@@ -87,7 +93,7 @@ export async function writeBusiness(headers:Headers,mode:"settings"|"offers",for
       changes[field]={before:typeof before==="bigint"?String(before):before,after:typeof after==="bigint"?String(after):after};
     }
     if(!changed.length)return false;
-    await tx.$executeRaw`UPDATE business_settings SET exchange_days=${days},courier_name=${courier},tracking_base=${tracking},
+    await tx.$executeRaw`UPDATE business_settings SET inside_label=${insideLabel},outside_label=${outsideLabel},exchange_days=${days},courier_name=${courier},tracking_base=${tracking},
       document_brand=${next.document_brand},service_contact=${next.service_contact},document_footer=${next.document_footer},
       reservation_minutes=${minutes},payment_message=${next.payment_message},inside_fee_minor=${next.inside_fee_minor},
       outside_fee_minor=${next.outside_fee_minor},free_enabled=${next.free_enabled},inclusive=${next.inclusive},
