@@ -36,13 +36,13 @@ export async function privateOrder(ref: unknown, staffDocument = false) {
   const order = await prisma.$transaction(tx => tx.order.findFirst({
     where: {orderNumber:ref,...(staff ? {} : account ? { ownerAccountId:account.id, customerId:account.customerId } : {ownerAccountId:null})},
     select: {
-      orderNumber:true,createdAt:true,acceptedAt:true,contactName:true,contactPhone:true,shippingAddress:true,
+      deliveredAt:true,cancelledAt:true,orderNumber:true,createdAt:true,acceptedAt:true,contactName:true,contactPhone:true,shippingAddress:true,
       policySnapshot:true,paymentStatus:true,paymentMode:true,fulfillmentStatus:true,subtotalMinor:true,
       shippingMinor:true,discountMinor:true,taxMinor:true,totalMinor:true,
       payment:{select:{verifiedAt:true,state:true}},
-      items:{orderBy:{id:"asc"},select:{productName:true,sku:true,sizeLabel:true,colorLabel:true,quantity:true,
+      items:{orderBy:{id:"asc"},select:{variantId:true,review:{select:{state:true}},productName:true,sku:true,sizeLabel:true,colorLabel:true,quantity:true,
         totalMinor:true,id:true,unitPriceMinor:true,discountMinor:true}},
-      operations:{where:{action:{not:"note"}},orderBy:{revision:"asc"},select:{action:true,after:true,id:true,createdAt:true,details:true}},
+      operations:{where:{action:{not:"note"}},orderBy:{revision:"asc"},select:{variantId:true,action:true,after:true,id:true,createdAt:true,details:true}},
     },
   }), { isolationLevel:"RepeatableRead" });
   if (!order) notFound();

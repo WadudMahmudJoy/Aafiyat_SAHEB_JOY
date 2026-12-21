@@ -9,6 +9,7 @@ datasource db {
 }
 
 model Category {
+  offers Offer[]
   parentId       String?   @map("parent_id") @db.Uuid
   parent         Category? @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Restrict, onUpdate: Restrict)
   children       Category[] @relation("CategoryTree")
@@ -31,6 +32,7 @@ model Category {
 }
 
 model Product {
+  offers Offer[]
  cmsReferences ContentReference[]
   id             String           @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   categoryId     String           @map("category_id") @db.Uuid
@@ -422,6 +424,8 @@ model ContentAsset {
 }
 
 model BusinessSettings {
+ storefront Json @default("{}")
+ promotionsEnabled Boolean @default(false) @map("promotions_enabled")
  documentBrand String @default("Aafiyat SAHEB") @map("document_brand")
  serviceContact String @default("") @map("service_contact")
  documentFooter String @default("") @map("document_footer")
@@ -454,6 +458,19 @@ model BusinessSettings {
  @@map("business_settings")
 }
 model Offer {
+ productId String? @map("product_id") @db.Uuid
+ categoryId String? @map("category_id") @db.Uuid
+ minimum BigInt @default(0)
+ usageLimit Int? @map("usage_limit")
+ accountLimit Int? @map("account_limit")
+ used Int @default(0)
+ redeemable Boolean @default(false)
+ product Product? @relation(fields:[productId], references:[id], onDelete:Restrict, onUpdate:Restrict)
+ category Category? @relation(fields:[categoryId], references:[id], onDelete:Restrict, onUpdate:Restrict)
+ redemptions OfferUse[]
+ @@index([active,redeemable,endsAt])
+ @@index([productId])
+ @@index([categoryId])
  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
  name String
  couponCode String? @unique @map("coupon_code")
@@ -469,6 +486,31 @@ model Offer {
  @@index([id,active])
  @@map("offers")
 }
+model OfferUse {
+ orderId String @id @map("order_id") @db.Uuid
+ offerId String @map("offer_id") @db.Uuid
+ order Order @relation(fields:[orderId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ offer Offer @relation(fields:[offerId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ state String
+ createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+ updatedAt DateTime @default(dbgenerated("clock_timestamp()")) @map("updated_at") @db.Timestamptz(6)
+ @@index([offerId,state])
+ @@map("offer_uses")
+}
+
+model ProductReview {
+ id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+ itemId String @unique @map("item_id") @db.Uuid
+ item OrderItem @relation(fields:[itemId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+ rating Int
+ body String
+ state String @default("pending")
+ version Int @default(1)
+ createdAt DateTime @default(dbgenerated("clock_timestamp()")) @map("created_at") @db.Timestamptz(6)
+ @@index([state,createdAt(sort:Desc),id])
+ @@map("product_reviews")
+}
+
 model AuditLog {
  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
  actorId String @map("actor_id") @db.Uuid
@@ -517,6 +559,7 @@ model CustomerAccount {
 }
 
 model Order {
+  redemption OfferUse?
   operations FulfillmentEvent[]
   payment OnlinePayment?
   checkoutKey String? @unique @map("checkout_key")
@@ -562,6 +605,7 @@ model Order {
 }
 
 model OrderItem {
+  review ProductReview?
   movements StockMovement[]
   id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   orderId String @map("order_id") @db.Uuid

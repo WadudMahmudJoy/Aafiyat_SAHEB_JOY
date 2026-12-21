@@ -16,11 +16,11 @@ const empty: Quote = { lines: [], summary: null };
 const unavailable = "That quantity is unavailable. Check your selection and bag.";
 const failure = "Couldn’t verify your selection. Please try again.";
 
-async function verify(items: Item[]): Promise<Quote> {
+async function verify(items: Item[], coupon?: string): Promise<Quote> {
   if (!items.length) return empty;
   const response = await fetch("/api/bag", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(items), signal: AbortSignal.timeout(8000),
+    body: JSON.stringify(coupon ? {items,coupon} : items), signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new Error("Quote unavailable");
   return response.json();
@@ -203,7 +203,8 @@ function Lines({ quote, edit }: { quote: Quote; edit: boolean }) {
 function Totals({ summary, checkout = false }: { checkout?: boolean; summary: NonNullable<Quote["summary"]> }) {
   return <div aria-live="polite">
     <div className={s.row}>Subtotal <strong>{bdt(summary.subtotal)}</strong></div>
-    {checkout && <div className={s.row}>Discount <strong>{bdt(summary.discount)}</strong></div>}
+    {summary.promotion && <p>Applied · {summary.promotion}</p>}
+    {(checkout || summary.promotion) && <div className={s.row}>Discount <strong>{bdt(summary.discount)}</strong></div>}
     <div className={s.row}>Shipping <strong>{summary.shipping === null ? "Pending" : summary.shipping === "0" ? "Free" : bdt(summary.shipping)}</strong></div>
     <div className={s.total}>Final payable <strong>{summary.payable ? bdt(summary.payable) : "Pending"}</strong></div>
     <p>{summary.enabled && <>Free shipping {summary.inclusive ? "from" : "above"} {bdt(summary.threshold)} after discounts.</>} {summary.days}-day exchange window.</p>
@@ -397,7 +398,32 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
   const [checking, setChecking] = useState(true);
   const [district, setDistrict] = useState<District>();
   const sending = useRef(false);
-  const current = direct ? instant : quote;
+  const base = direct ? instant : quote;
+  const [code, setCode] = useState("");
+  const [applying, setApplying] = useState(false);
+  const [couponError, setCouponError] = useState("");
+  const [applied, setApplied] = useState<{code:string; revision:string; quote:Quote}>();
+  const unapplied = !!base?.summary?.promotions && !!code.trim() && !applied;
+  const stale = !!applied && applied.revision !== base?.summary?.revision;
+  const current = !stale && applied ? applied.quote : base;
+
+  function clearCoupon() {
+    setCode("");
+    setCouponError("");
+    setApplied(undefined);
+  }
+  async function applyCoupon() {
+    if (!base?.summary || applying || sending.current || !code.trim()) return;
+    setApplying(true);
+    try {
+      const priced = await verify(base.lines.map(({id,quantity})=>({id,quantity})),code.trim());
+      if (!priced.summary) throw new Error();
+      setApplied({code:code.trim(), revision:base.summary.revision, quote:priced});
+      setCouponError("");
+    } catch {
+      setCouponError("This coupon could not be applied. Check eligibility or keep your current offer.");
+    } finally { setApplying(false); }
+  }
   const storage = "aafiyat.checkout.1";
   type Attempt = { key: string; items: Item[]; direct: boolean };
 
@@ -467,7 +493,7 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending.current || uncertain || !current?.summary || (!direct && busy)) return;
+    if (sending.current || uncertain || applying || unapplied || stale || !current?.summary || (!direct && busy)) return;
     const data = new FormData(event.currentTarget);
     if (data.get("paymentMethod") === "sslcommerz" &&
         (String(data.get("fullName")).trim().length > 50 || String(data.get("address")).trim().length > 100)) {
@@ -486,7 +512,7 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
         city: data.get("city") ?? undefined, postcode: data.get("postcode") ?? undefined,
         accountId: profile?.id, name: data.get("fullName"), phone: data.get("phone"), email: data.get("email"),
         address: data.get("address"), method: data.get("paymentMethod"),
-        district, revision: current.summary.revision,
+        coupon: applied?.code, district, revision: current.summary.revision,
       });
     } catch { setMessage("Allow session storage and use a secure connection to place an order."); }
   }
@@ -535,9 +561,23 @@ export function Checkout({ direct, profile }: { direct?: Item; profile?: Profile
       <div className={s.row}><h2>Order summary</h2><Link className={s.text} href="/bag">View bag</Link></div>
       {direct && <p>Buy Now includes only this selection. Your bag stays unchanged.</p>}
       <Lines quote={current} edit={false}/>
+      {(summary.promotions || applied) && <div className={s.coupon}>
+        <label htmlFor="coupon">Coupon code</label>
+        <div>
+          <input id="coupon" autoComplete="off" maxLength={40} value={code}
+            disabled={applying || pending || uncertain || !!applied}
+            onChange={e=>{setCode(e.target.value);setCouponError("");}}
+            onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();void applyCoupon();}}}/>
+          <button type="button" className={s.text} disabled={pending || applying || uncertain || !code.trim()}
+            onClick={applied ? clearCoupon : applyCoupon}>{applied ? "Remove" : applying ? "Checking..." : "Apply"}</button>
+        </div>
+        {stale && <p role="alert">Your bag or offer changed. Remove the code and review the new total.</p>}
+        {couponError && <p role="alert">{couponError}</p>}
+        {unapplied && !applying && <p role="status">Apply or clear the code before ordering.</p>}
+      </div>}
       <Totals checkout summary={{ ...summary, ...totals }}/>
       {notice}
-      <button disabled={pending || uncertain || (!direct && busy) || (!paying && !summary.cod) || outsideRange || !totals.payable} className={s.primary}>
+      <button disabled={applying || unapplied || stale || pending || uncertain || (!direct && busy) || (!paying && !summary.cod) || outsideRange || !totals.payable} className={s.primary}>
         {pending ? "Checking order…" : paying ? "Continue to SSLCOMMERZ" : "Place order"}</button>
       {summary.message && <p>{summary.message}</p>}
       {outsideRange && <p>Online payments require BDT 10 to 500,000.</p>}

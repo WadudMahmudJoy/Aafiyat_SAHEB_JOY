@@ -1,3 +1,4 @@
+import { storefrontCopy } from "@/lib/storefront-copy";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { categoryTree } from "@/lib/catalog";
@@ -54,11 +55,11 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
     const search = typeof params.q === "string" ? "?q=" + encodeURIComponent(params.q.slice(0, 80)) : "";
     redirect((category ? categoryUrl(category) : "/products") + search);
   }
-  const [hero, banners, stories, catalogue, roots] = await Promise.all([
+  const [hero, banners, stories, catalogue, roots, copy] = await Promise.all([
     publicCms("hero","homepage-hero").catch(() => []),
     publicCms("banner").catch(() => []),
     publicCms("story").catch(() => []),
-    Catalogue(), categoryTree().catch(() => []),
+    Catalogue(), categoryTree().catch(() => []), storefrontCopy(),
   ]);
   const categories = roots.slice(0, 5);
   const editorial = (slide: typeof summer) => {
@@ -100,8 +101,8 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         <div data-placement="campaign-poster">
           <Image src={story?.image || photo("detail")} alt="" fill unoptimized={!!story?.image} sizes="(max-width: 680px) 100vw, 46vw"/>
         </div>
-        <div><p className={s.kicker}>Our story</p><h2>{story?.title || "Aafiyat SAHEB"}</h2>
-          <p>{story?.body || "Aafiyat SAHEB takes its cues from Bangladeshi dress. The embroidery of a wedding Sherwani, the clean lines of a Panjabi and the ease of an everyday shirt each have a place in our wardrobe."}</p>
+        <div><p className={s.kicker}>Our story</p><h2>{story?.title || copy.storyTitle || "Aafiyat SAHEB"}</h2>
+          <p>{story?.body || copy.story || "Aafiyat SAHEB takes its cues from Bangladeshi dress. The embroidery of a wedding Sherwani, the clean lines of a Panjabi and the ease of an everyday shirt each have a place in our wardrobe."}</p>
           <a className={s.more} href="#categories">Explore the collection <Icon name="arrow"/></a>
         </div>
       </section>

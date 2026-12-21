@@ -12,8 +12,8 @@
 .shop :is(button,a){transition:color .2s,background-color .2s}
 .shop :is(nav a,.tools button,.panel a,.more,.footer a,.footer button):hover{color:var(--gold)}
 .announce,.nav,.nav nav,.tools,.nav button,.logo span,.cta,.controls,.controls button,.heading,.more,.panel form,.kicker,.tiles span,.collections span{display:flex;align-items:center}
-.announce{background:#20211d;color:#fffbef;height:35px;justify-content:center;gap:14px;letter-spacing:.08em;font-size:12px}
-.announce svg{width:17px;color:#e2c590}
+.announce{background:#20211d;color:#fffbef;min-height:35px;padding:4px 12px;text-align:center;justify-content:center;gap:14px;letter-spacing:.08em;font-size:12px}
+.announce svg{flex:none;width:17px;color:#e2c590}
 .nav{position:sticky;top:0;z-index:50;background:var(--paper);box-shadow:0 1px #36291418}
 .nav>.logo,.nav>.tools{flex:none}
 @media(min-width:1001px){.nav>.logo{order:-1}}
@@ -113,7 +113,7 @@
  .collections a{min-height:42vw}
 }
 @media(max-width:680px){
- .announce{height:31px;font-size:10px;letter-spacing:.045em;gap:7px}
+ .announce{min-height:31px;font-size:10px;letter-spacing:.045em;gap:7px}
  .nav{height:68px;gap:0;padding:0 4%}
  .logo{font-size:33px}
  .logo span{font-size:8px;gap:5px;margin-top:3px}

@@ -49,10 +49,19 @@ export default async function Product({ params }: Props) {
   const product = await load((await params).slug);
   if (!product?.variants.length || !product.images?.length) notFound();
   const { name, slug, description, category, variants } = product;
-  const [settings, related, guide] = await Promise.all([
+  const [settings, related, guide, reviews] = await Promise.all([
     prisma.businessSettings.findUnique({ where: { id: true }, select: { freeEnabled: true, inclusive: true, insideFeeMinor: true, outsideFeeMinor: true, freeShippingThresholdMinor: true, exchangeDays: true } }),
     browse({ category: category.slug, exclude: slug }, 4),
     Guide({ product: product.id, category: category.id }),
+    prisma.$queryRaw<{body:string;rating:number}[]>`
+      SELECT r.body,r.rating FROM product_reviews r JOIN order_items i ON i.id=r.item_id
+      JOIN product_variants v ON v.id=i.variant_id JOIN orders o ON o.id=i.order_id
+      WHERE v.product_id=${product.id}::uuid AND r.state='approved'
+        AND EXISTS (SELECT FROM business_settings WHERE reviews_enabled)
+        AND o.payment_status='paid' AND o.delivered_at IS NOT NULL AND o.cancelled_at IS NULL
+        AND NOT EXISTS (SELECT FROM fulfillment_events e WHERE e.order_id=o.id AND e.variant_id=i.variant_id
+          AND e.details->>'outcome'='returned')
+      ORDER BY r.created_at DESC,r.id LIMIT 20`,
   ]);
   const frames = [...product.images].sort((a,b) => Number(b.isCover) - Number(a.isCover)).map(i => ({
     kind: "image" as const, url: i.url, alt: i.altText, option: variants.findIndex(v => v.id === i.variantId),
@@ -72,6 +81,12 @@ export default async function Product({ params }: Props) {
         <p>The window starts at recorded delivery. Exchanges require approval and inspection.</p>
       </details>
     </ProductOptions>
+    {!!reviews.length && <section className={s.recommend}>
+      <h2>Verified purchase reviews</h2>
+      {reviews.map((review,i)=><article key={i} style={{paddingBlock:14,borderTop:"1px solid #ddd4c5",overflowWrap:"anywhere"}}>
+        <strong>{review.rating} / 5</strong><p>{review.body}</p>
+      </article>)}
+    </section>}
     {!!related.items.length && <section className={s.recommend}><h2>You May Also Like</h2><Cards items={related.items}/></section>}
   </section>;
 }

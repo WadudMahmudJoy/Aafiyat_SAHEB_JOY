@@ -1,4 +1,5 @@
 import { authorizeGuest } from "@/lib/order-access";
+import { couponInput } from "@/lib/offer-pricing";
 import { gateway } from "@/lib/sslcommerz";
 import { paymentReceipt, startPayment } from "@/lib/payments";
 import { customerSession, sessionKey } from "@/lib/customer-session";
@@ -19,6 +20,7 @@ const requestKey = z.uuidv4();
 const checkout = z.strictObject({
   accountId: z.uuid().optional(), key: requestKey, method: z.enum(["cod","sslcommerz"]), city: text(50).optional(), postcode: z.string().regex(/^\d{4}$/).optional(), items: schema, revision: z.string().regex(/^[a-f0-9]{64}$/),
   name: text(120), phone, address: text(500),
+  coupon: couponInput.optional(),
   receiptEmail: z.email().max(50).optional(),
   email: z.union([z.literal(""), z.email().max(254)]).optional(),
   district: z.enum(["inside", "outside"]).optional(),
@@ -79,7 +81,7 @@ export async function POST(request: Request) {
     const create = () => prisma.$transaction(async tx => {
       await tx.$executeRaw`SET LOCAL lock_timeout='3s'`;
       await tx.$executeRaw`SET LOCAL statement_timeout='5s'`;
-      const { rows, result: { summary } } = await quote(items, tx);
+      const { rows, deal, result: { summary } } = await quote(items, tx, input.coupon);
       if (!summary || !(online ? summary.online : summary.cod) || summary.revision !== input.revision) return null;
       const { shipping, payable } = delivery(summary, input.district);
       if (shipping === null || payable === null || BigInt(payable) > BigInt("9223372036854775807")) return null;
@@ -98,7 +100,10 @@ export async function POST(request: Request) {
         shippingRuleSnapshot: { version: summary.version, boundary: "Dhaka district", labels: summary.labels, declared: input.district ?? null,
           inside: String(policy.inside), outside: String(policy.outside), threshold: summary.threshold,
           enabled: summary.enabled, inclusive: summary.inclusive, free: summary.free },
-        policySnapshot: { brand: policy.brand, contact: policy.contact, footer: policy.footer, version: summary.version, exchangeDays: summary.days, exchangeAnchor: policy.anchor, cod: !online, ...(online && { reservationMinutes: policy.minutes }) },
+        policySnapshot: { ...(deal && { promotion:deal.snapshot }), brand: policy.brand, contact: policy.contact, footer: policy.footer, version: summary.version, exchangeDays: summary.days, exchangeAnchor: policy.anchor, cod: !online, ...(online && { reservationMinutes: policy.minutes }) },
+      } });
+      if (deal) await tx.offerUse.create({ data: {
+        orderId:created.id, offerId:deal.snapshot.id, state:online ? "held" : "consumed",
       } });
       if (online) await tx.onlinePayment.create({ data: {
         reference: randomBytes(15).toString("hex"), orderId: created.id, merchant: config!.merchant,
@@ -106,9 +111,10 @@ export async function POST(request: Request) {
       } });
       for (const row of rows) {
         const quantity = items.get(row.id)!;
+        const discount = deal?.shares.get(row.id) ?? BigInt(0);
         await tx.orderItem.create({ data: { orderId: created.id, variantId: row.id, productName: row.name,
           sku: row.sku, sizeLabel: row.size, colorLabel: row.color, quantity, unitPriceMinor: row.price,
-          discountMinor: 0, totalMinor: row.price * BigInt(quantity) } });
+          discountMinor: discount, totalMinor: row.price * BigInt(quantity) - discount } });
         // Preserve the exact monotonic revision used by admin stock corrections.
         const changed = await tx.$executeRaw`UPDATE inventory_balances
           SET on_hand=on_hand-${online ? 0 : quantity}::int, reserved=reserved+${online ? quantity : 0}::int,
@@ -135,7 +141,7 @@ export async function POST(request: Request) {
       const failure = error as { code?: string; meta?: { code?: string } };
       if (failure?.code !== "P2034" && !(failure?.code === "P2010" &&
         ["40001", "40P01"].includes(failure.meta?.code ?? ""))) {
-        const fresh = await quote(items);
+        const fresh = await quote(items, undefined, input.coupon);
         if (!fresh.result.summary || fresh.result.summary.revision !== input.revision) return reply(409);
         throw error;
       }

@@ -1,4 +1,6 @@
 import "server-only";
+import { bestOffer } from "./offer-pricing";
+import { customerSession, sessionKey } from "./customer-session";
 import { gateway } from "./sslcommerz";
 import { createHash } from "node:crypto";
 import { visibleCategorySql } from "@/lib/category-visibility";
@@ -13,16 +15,18 @@ export const schema = z.array(z.strictObject({
 })).min(1).max(30);
 
 type Row = {
+  promotions:boolean; productId:string; categoryId:string; parentId:string|null;
   id: string; name: string; slug: string; size: string; color: string; image: string;
   sku: string; onHand: number; reserved: number; version: bigint; anchor: string; brand: string; contact: string; footer: string;
   insideLabel: string; outsideLabel: string; inside: bigint; outside: bigint; enabled: boolean; inclusive: boolean; cod: boolean; online: boolean; minutes: number; message: string;
   price: bigint; available: number; threshold: bigint; days: number;
 };
 
-export async function quote(items: Map<string, number>, tx?: Prisma.TransactionClient) {
+export async function quote(items: Map<string, number>, tx?: Prisma.TransactionClient, coupon?:string) {
   // One statement snapshot for catalogue, inventory and policy. No reservations.
   const rows = await (tx ?? prisma).$queryRaw<Row[]>`
-    SELECT v.id, v.sku, b.on_hand AS "onHand", b.reserved,
+    SELECT v.id, v.sku, p.id AS "productId", c.id AS "categoryId", c.parent_id AS "parentId",
+      s.promotions_enabled AS promotions, b.on_hand AS "onHand", b.reserved,
       s.inside_label AS "insideLabel", s.outside_label AS "outsideLabel",
       s.document_brand AS brand, s.service_contact AS contact, s.document_footer AS footer, s.version, s.exchange_anchor AS anchor, s.inside_fee_minor AS inside, s.outside_fee_minor AS outside,
       s.free_enabled AS enabled, s.inclusive, s.cod_enabled AS cod, s.online_enabled AS online, s.reservation_minutes AS minutes, s.payment_message AS message, p.name, p.slug, v.size_label AS size, v.color_label AS color,
@@ -56,16 +60,20 @@ export async function quote(items: Map<string, number>, tx?: Prisma.TransactionC
   });
   if (lines.some(l => !l.valid)) return { rows, result: { lines, summary: null } };
   const { threshold, days, enabled, inclusive, cod, version, insideLabel, outsideLabel } = rows[0];
-  // Offers are administrative previews until redemption and stacking are approved.
-  const amounts = shippingQuote(subtotal, BigInt(0), rows[0]);
+  const promotions = rows[0].promotions;
+  const deal = promotions ? await bestOffer(tx ?? prisma,
+    rows.map(r=>({...r,gross:r.price*BigInt(items.get(r.id)!)})),coupon,
+    (await customerSession(await sessionKey(),tx ?? prisma))?.id) : null;
+  if (coupon && !deal) return { rows, result: { lines, summary: null } };
+  const amounts = shippingQuote(subtotal, deal?.discount ?? BigInt(0), rows[0]);
   const rates = { inside: String(rows[0].inside), outside: String(rows[0].outside) };
   const labels = { inside: insideLabel, outside: outsideLabel };
-  const revision = createHash("sha256").update(JSON.stringify([String(version), enabled, inclusive, String(threshold), amounts, labels, rates, cod, days,
+  const revision = createHash("sha256").update(JSON.stringify([deal?.snapshot, String(version), enabled, inclusive, String(threshold), amounts, labels, rates, cod, days,
     lines.map(l => [l.id, l.quantity, l.product?.price, l.product?.name, l.product?.size, l.product?.color])])).digest("hex");
   const online = rows[0].online && !!gateway() && subtotal - BigInt(amounts.discount) <= BigInt(50000000);
-  const summary = { revision, online, message: rows[0].message, minutes: rows[0].minutes, ...amounts, labels, rates, threshold: String(threshold), days, enabled, inclusive,
+  const summary = { promotions, promotion:deal?.snapshot.name, revision, online, message: rows[0].message, minutes: rows[0].minutes, ...amounts, labels, rates, threshold: String(threshold), days, enabled, inclusive,
     cod, version: String(version) };
-  return { rows, result: { lines, summary } };
+  return { rows, deal, result: { lines, summary } };
 }
 
 export type Quote = Awaited<ReturnType<typeof quote>>["result"];

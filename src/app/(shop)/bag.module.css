@@ -74,3 +74,9 @@
  .line {gap:12px}
  .photo {width:25%}
 }
+
+.coupon {margin:12px 0;font-size:14px}
+.coupon div {display:flex;gap:14px;margin-top:6px}
+.coupon input {min-width:0;flex:1;background:#fffdf9;border:1px solid #c9c1b0;padding:8px;font-size:16px}
+.coupon button {min-height:44px}
+.summary p {overflow-wrap:anywhere}

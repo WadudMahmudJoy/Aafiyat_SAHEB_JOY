@@ -1,3 +1,4 @@
+import { storefrontCopy } from "@/lib/storefront-copy";
 import { categoryTree } from "@/lib/catalog";
 import { Navigation } from "./shop-navigation";
 import { BagProvider, BagTrigger } from "./(shop)/bag-client";
@@ -38,19 +39,23 @@ async function Header() {
   </header>;
 }
 
-export function Storefront({ children }: { children: React.ReactNode }) {
+export async function Storefront({ children }: { children: React.ReactNode }) {
+  const copy=await storefrontCopy();
   return <div id="top" className={s.shop}>
     <BagProvider>
-    <Link prefetch={false} href="/#collections" className={s.announce}>Discover the season’s featured collections <Icon name="arrow"/></Link>
+    <Link prefetch={false} href="/#collections" className={s.announce}>{copy.announcement || "Discover the season’s featured collections"} <Icon name="arrow"/></Link>
     <Header/>
     <main>{children}</main>
     <footer className={s.footer}>
-      <div><Wordmark/><p>Bangladeshi menswear</p></div>
+      <div><Wordmark/><p>{copy.tagline || "Bangladeshi menswear"}</p>
+        {copy.facebook && <a href={copy.facebook} rel="noreferrer">Facebook</a>}
+        {copy.instagram && <a href={copy.instagram} rel="noreferrer">Instagram</a>}</div>
       <div><h3>Shop</h3><Links/></div>
       <div><h3>Discover</h3><Link prefetch={false} href="/#collections">Featured Collections</Link><Link prefetch={false} href="/#story">Our Story</Link><a href="#top">Back to top ↑</a></div>
       <div id="service"><h3>Customer Service</h3>
-        <Panel title="Size & fit"><p>Check the listed size and colour combinations for each piece. For a closer fit check, compare your measurements with a similar garment laid flat.</p></Panel>
-        <Panel title="Ordering & delivery"><p>Review delivery charges and available payment methods at checkout.</p></Panel>
+        {copy.footerContact && <p>{copy.footerContact}</p>}
+        <Panel title="Size & fit"><p>{copy.sizing || "Check the listed size and colour combinations for each piece. For a closer fit check, compare your measurements with a similar garment laid flat."}</p></Panel>
+        <Panel title="Ordering & delivery"><p>{copy.ordering || "Review delivery charges and available payment methods at checkout."}</p></Panel>
       </div>
       <small>© {new Date().getFullYear()} Aafiyat SAHEB</small>
     </footer>
